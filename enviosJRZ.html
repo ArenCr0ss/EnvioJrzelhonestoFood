@@ -1,0 +1,1738 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>EnvíoJRZ &amp; El Honesto Food — Ciudad Juárez</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      background-color: #050810;
+      color: #f8fafc;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    input[type="range"] {
+      accent-color: #f59e0b;
+    }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .toast-anim {
+      animation: fadeSlide 0.2s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex justify-center bg-[#04060c] text-slate-100">
+
+  <!-- Contenedor Móvil Responsivo -->
+  <div class="w-full max-w-[440px] min-h-screen bg-[#0a0f1c] border-x border-slate-800/80 flex flex-col relative shadow-2xl">
+    
+    <!-- Notificación Flotante (Sin alert) -->
+    <div id="toast-container" class="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-[410px] pointer-events-none flex flex-col gap-2"></div>
+
+    <!-- Vista Principal Dinámica -->
+    <div id="app" class="flex-1 flex flex-col min-h-screen"></div>
+
+  </div>
+
+  <script>
+    // =========================================================================
+    // ESTADO CENTRAL DE LA APLICACIÓN — ENVÍOJRZ & EL HONESTO FOOD
+    // =========================================================================
+    const state = {
+      view: 'home', // 'home' | 'login' | 'food' | 'restaurant' | 'driver' | 'envio' | 'admin'
+      burgerTaps: 0,
+      burgerTimer: null,
+
+      // Sesión actual
+      session: {
+        role: 'Cliente',
+        userName: 'Alejandro M.',
+        address: 'Av. Tecnológico 4520, Pronaf, Cd. Juárez'
+      },
+
+      // Estado El Honesto Food (Cliente)
+      foodSubView: 'feed', // 'feed' | 'store' | 'checkout' | 'tracking'
+      foodCategory: 'Todos',
+      foodSearch: '',
+      selectedStoreId: 'st1',
+      distanceKm: 3.0,
+      tipPercent: 10, // 0, 10, 15, 20, 'custom'
+      customTip: 25,
+      highRiskZone: false,
+      paymentCard: 'Visa Digital •••• 4829',
+      activeOrderId: null,
+
+      // Catálogo de Restaurantes Locales en Ciudad Juárez
+      stores: [
+        {
+          id: 'st1',
+          name: 'Burritos El Crisol JRZ',
+          category: 'Burritos',
+          rating: '4.9',
+          eta: '20-30 min',
+          corridor: 'Pronaf / Av. Tecnológico',
+          gradient: 'from-amber-600 via-orange-600 to-red-800',
+          emoji: '🌯',
+          items: [
+            { id: 'i1', name: 'Burrito Arriero de Arrachera', desc: 'Tortilla sobaquera recién hecha, frijoles refritos y salsa tatemada.', price: 95, points: 1, loadLabel: 'Ligero · 1 pt', thermal: 'caliente' },
+            { id: 'i2', name: 'Combo 2 Burritos Mixtos + Refresco', desc: 'Chicharrón prensado y deshebrada con queso menonita.', price: 165, points: 2, loadLabel: 'Combo · 2 pts', thermal: 'caliente' },
+            { id: 'i3', name: 'Charola Fronteriza (8 Burritos Cortados)', desc: 'Incluye guacamole, totopos y salsas de la casa.', price: 380, points: 3, loadLabel: 'Charola · 3 pts', thermal: 'caliente' },
+            { id: 'i4', name: 'Paquete Reunión Juárez (16 Burritos)', desc: 'Caja térmica grande con guarniciones completas.', price: 720, points: 5, loadLabel: 'Extra Grande · 5 pts', thermal: 'caliente' },
+            { id: 'i5', name: 'Agua de Horchata Artesanal 1 L', desc: 'Bebida fría natural con canela.', price: 45, points: 1, loadLabel: 'Ligero · 1 pt', thermal: 'fria' }
+          ]
+        },
+        {
+          id: 'st2',
+          name: 'Tacos & Parrilladas La X',
+          category: 'Tacos',
+          rating: '4.9',
+          eta: '20-30 min',
+          corridor: 'Av. de las Torres / Zaragoza',
+          gradient: 'from-red-600 via-rose-700 to-slate-900',
+          emoji: '🌮',
+          items: [
+            { id: 'i6', name: 'Orden 5 Tacos de Asada al Carbón', desc: 'Corte jugoso con cebollitas asadas, cilantro y limones.', price: 160, points: 1, loadLabel: 'Ligero · 1 pt', thermal: 'caliente' },
+            { id: 'i7', name: 'Combo Taquero + Papa Asada', desc: '5 tacos surtidos, papa con queso Chihuahua y soda.', price: 225, points: 2, loadLabel: 'Combo · 2 pts', thermal: 'caliente' },
+            { id: 'i8', name: 'Charola Taquera 15 Tacos', desc: 'Asada, pastor y tripita dorada con salsa molcajeteada.', price: 430, points: 3, loadLabel: 'Charola · 3 pts', thermal: 'caliente' },
+            { id: 'i9', name: 'Parrillada Monumental La X (2.5 kg)', desc: 'Arrachera, costilla, chorizo, quesadillas y frijoles charros.', price: 860, points: 5, loadLabel: 'Extra Grande · 5 pts', thermal: 'caliente' }
+          ]
+        },
+        {
+          id: 'st3',
+          name: 'Mariscos Puerto Juárez',
+          category: 'Mariscos',
+          rating: '4.8',
+          eta: '25-35 min',
+          corridor: 'Blvd. Gómez Morín',
+          gradient: 'from-cyan-600 via-teal-700 to-emerald-900',
+          emoji: '🦐',
+          items: [
+            { id: 'i10', name: 'Coctel Campechana Grande', desc: 'Camarón, pulpo y ostión en clamato preparado bien frío.', price: 210, points: 2, loadLabel: 'Individual · 2 pts', thermal: 'fria' },
+            { id: 'i11', name: 'Ceviche de Sierra Estilo Juárez', desc: 'Empaque sellado frío con aguacate y tostadas.', price: 155, points: 2, loadLabel: 'Individual · 2 pts', thermal: 'fria' },
+            { id: 'i12', name: 'Charola Mariscada Puerto Juárez', desc: 'Aguachile verde, camarón cocido, pulpo y ceviche frío.', price: 540, points: 3, loadLabel: 'Charola · 3 pts', thermal: 'fria' },
+            { id: 'i13', name: 'Limonada Mineral con Pepino 600 ml', desc: 'Preparada al momento bien fría.', price: 42, points: 1, loadLabel: 'Ligero · 1 pt', thermal: 'fria' }
+          ]
+        },
+        {
+          id: 'st4',
+          name: 'Juárez Smash Burgers',
+          category: 'Hamburguesas',
+          rating: '4.8',
+          eta: '20-30 min',
+          corridor: 'Campos Elíseos / Tomás Fernández',
+          gradient: 'from-yellow-600 via-amber-700 to-stone-900',
+          emoji: '🍔',
+          items: [
+            { id: 'i14', name: 'Double Smash Burger Chihuahua', desc: 'Doble carne Angus, queso Chihuahua y tocino crujiente.', price: 155, points: 1, loadLabel: 'Ligero · 1 pt', thermal: 'caliente' },
+            { id: 'i15', name: 'Combo Burger + Papas Gajo + Malteada', desc: 'Empaque térmico separado para conservar temperatura.', price: 215, points: 2, loadLabel: 'Combo · 2 pts', thermal: 'caliente' },
+            { id: 'i16', name: 'Charola Boneless & Alitas (1.5 kg)', desc: 'Tres salsas a elegir con bastones de apio y aderezo ranch.', price: 395, points: 3, loadLabel: 'Charola · 3 pts', thermal: 'caliente' }
+          ]
+        }
+      ],
+
+      // Carrito actual del cliente
+      cart: [],
+
+      // Estado del Repartidor
+      driver: {
+        name: 'Carlos Méndez · Unidad #104',
+        online: true,
+        quadPassActive: true, // Pase Cuatrimestral ($400 MXN / 4 meses)
+        batchFilter: 'caliente', // 'caliente' (rango corto) | 'fria' (radio extendido)
+        walletToday: 584.60
+      },
+
+      // Estado EnvíoJRZ
+      envio: {
+        unit: 'moto', // 'moto' | 'carro' | 'troca'
+        distanceKm: 4.5,
+        maniobras: false,
+        highRisk: false,
+        origin: 'Av. Tecnológico 4520, Pronaf',
+        destination: 'Av. de las Torres 8120, Zaragoza',
+        description: 'Paquete mediano sellado (8 kg)',
+        card: 'Visa Digital •••• 4829'
+      },
+
+      // Historial / Órdenes Activas (incluye órdenes iniciales para visualizar al instante)
+      orders: [
+        {
+          id: 'ORD-4912',
+          type: 'food',
+          storeName: 'Burritos El Crisol JRZ',
+          summary: '2x Burrito Arriero de Arrachera',
+          address: 'Av. Tecnológico 4520, Pronaf, Cd. Juárez',
+          distanceKm: 2.8,
+          totalPoints: 2,
+          unitAssigned: 'Moto',
+          thermal: 'caliente',
+          foodSubtotal: 190.00,
+          shippingFee: 40.00,
+          tip: 19.00,
+          riskBonus: 0.00,
+          maniobrasFee: 0.00,
+          pin: '4829',
+          status: 'en_ruta', // 'preparando' | 'en_ruta' | 'entregado'
+          quadPassAtOrder: true
+        },
+        {
+          id: 'ORD-4918',
+          type: 'food',
+          storeName: 'Tacos & Parrilladas La X',
+          summary: '1x Charola Taquera + 2x Combo Taquero',
+          address: 'Av. de las Torres 7410, Cd. Juárez',
+          distanceKm: 5.5,
+          totalPoints: 7,
+          unitAssigned: 'Carro',
+          thermal: 'caliente',
+          foodSubtotal: 880.00,
+          shippingFee: 93.75, // $40 base + $18.75 (2.5 km extra) + $35.00 (Carro 7-10 pts)
+          tip: 88.00,
+          riskBonus: 10.00,
+          maniobrasFee: 0.00,
+          pin: '7314',
+          status: 'preparando',
+          quadPassAtOrder: true
+        },
+        {
+          id: 'ORD-4923',
+          type: 'food',
+          storeName: 'Mariscos Puerto Juárez',
+          summary: '2x Coctel Campechana + Limonada',
+          address: 'Campos Elíseos 3102, Cd. Juárez',
+          distanceKm: 4.5,
+          totalPoints: 5,
+          unitAssigned: 'Moto (carga media)',
+          thermal: 'fria',
+          foodSubtotal: 462.00,
+          shippingFee: 66.25, // $40 base + $11.25 (1.5 km extra) + $15.00 (5-6 pts)
+          tip: 46.00,
+          riskBonus: 0.00,
+          maniobrasFee: 0.00,
+          pin: '9105',
+          status: 'preparando',
+          quadPassAtOrder: false
+        },
+        {
+          id: 'ENV-3081',
+          type: 'envio',
+          storeName: 'EnvíoJRZ Minifletes',
+          summary: 'Flete Troca: Electrodoméstico y cajas',
+          address: 'Pronaf → Col. Aztecas (6.0 km)',
+          distanceKm: 6.0,
+          totalPoints: 16,
+          unitAssigned: 'Troca',
+          thermal: 'n/a',
+          foodSubtotal: 0.00,
+          shippingFee: 170.00,
+          tip: 20.00,
+          riskBonus: 10.00,
+          maniobrasFee: 60.00,
+          pin: '6520',
+          status: 'preparando',
+          quadPassAtOrder: true
+        }
+      ],
+
+      // Orden seleccionada en el Recuadro Específico de Auditoría Administrativa
+      selectedAuditOrderId: 'ORD-4912'
+    };
+
+    // =========================================================================
+    // UTILIDADES Y REGLAS DE NEGOCIO EXACTAS
+    // =========================================================================
+    function formatMXN(value) {
+      return '$' + Number(value || 0).toLocaleString('es-MX', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      }) + ' MXN';
+    }
+
+    function notify(message, type = 'amber') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const el = document.createElement('div');
+      const colors = {
+        amber: 'bg-amber-950/95 border-amber-500/60 text-amber-200',
+        emerald: 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200',
+        red: 'bg-red-950/95 border-red-500/60 text-red-200',
+        purple: 'bg-purple-950/95 border-purple-500/60 text-purple-200'
+      };
+      el.className = `toast-anim px-3.5 py-2.5 rounded-2xl border text-xs font-semibold shadow-xl ${colors[type] || colors.amber}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 220);
+      }, 2800);
+    }
+
+    // Asignación de unidad y extra por Puntos de Carga
+    function getLoadTierInfo(points) {
+      if (points <= 4) {
+        return { unit: 'Moto', extraFee: 0, tierName: '1–4 pts · Carga ligera' };
+      } else if (points <= 6) {
+        return { unit: 'Moto (carga media)', extraFee: 15, tierName: '5–6 pts · Carga media' };
+      } else if (points <= 10) {
+        return { unit: 'Carro', extraFee: 35, tierName: '7–10 pts · Pedido pesado / charolas' };
+      } else if (points <= 15) {
+        return { unit: 'Carro grande / Troca', extraFee: 60, tierName: '11–15 pts · Carga alta' };
+      } else {
+        return { unit: 'Troca', extraFee: 85, tierName: '16+ pts · Gran volumen' };
+      }
+    }
+
+    // Cálculo de carrito para el cliente
+    function computeCartTotals() {
+      const count = state.cart.reduce((acc, item) => acc + item.qty, 0);
+      const totalPoints = state.cart.reduce((acc, item) => acc + item.points * item.qty, 0);
+      const foodSubtotal = state.cart.reduce((acc, item) => acc + item.price * item.qty, 0);
+      const dist = Number(state.distanceKm) || 3.0;
+      const extraKm = Math.max(0, dist - 3.0);
+      const extraKmFee = Number((extraKm * 7.50).toFixed(2));
+      const tier = getLoadTierInfo(totalPoints);
+      const shippingFee = count === 0 ? 0 : Number((40.00 + extraKmFee + tier.extraFee).toFixed(2));
+
+      const tipAmount = state.tipPercent === 'custom'
+        ? Math.max(0, Number(state.customTip) || 0)
+        : Number((foodSubtotal * (state.tipPercent / 100)).toFixed(2));
+      const riskBonus = (count > 0 && state.highRiskZone) ? 10.00 : 0.00;
+      const grandTotal = Number((foodSubtotal + shippingFee + tipAmount + riskBonus).toFixed(2));
+      const thermal = state.cart.some(c => c.thermal === 'caliente') ? 'caliente' : 'fria';
+
+      return {
+        count,
+        totalPoints,
+        foodSubtotal,
+        dist,
+        extraKm,
+        extraKmFee,
+        tier,
+        shippingFee,
+        tipAmount,
+        riskBonus,
+        grandTotal,
+        thermal
+      };
+    }
+
+    // Desglose financiero y regla exacta aplicada a cualquier orden (para Repartidor y Auditoría Admin)
+    function evaluateOrderEconomics(order, useCurrentDriverPass = false) {
+      const hasQuadPass = useCurrentDriverPass ? state.driver.quadPassActive : order.quadPassAtOrder;
+      const isSmallFirstTierFood = order.type === 'food'
+        && order.totalPoints >= 1
+        && order.totalPoints <= 4
+        && order.distanceKm <= 3.0
+        && order.shippingFee <= 40.00;
+
+      let driverShipPct = 0.70;
+      let appShipPct = 0.30;
+      let ruleApplied = 'Escalón Mayor / Distancia (70% Repartidor / 30% App)';
+
+      if (isSmallFirstTierFood) {
+        driverShipPct = 0.87;
+        appShipPct = 0.13;
+        ruleApplied = 'Pedido Chico 1er Escalón (87% Repartidor / 13% App)';
+      } else if (hasQuadPass) {
+        driverShipPct = 0.75;
+        appShipPct = 0.25;
+        ruleApplied = 'Escalón Mayor / Distancia + Pase Cuatrimestral (75% Repartidor / 25% App)';
+      }
+
+      const restaurantAmount = Number((order.foodSubtotal * 0.85).toFixed(2));
+      const appFoodAmount = Number((order.foodSubtotal * 0.15).toFixed(2));
+
+      const driverShippingShare = Number((order.shippingFee * driverShipPct).toFixed(2));
+      const appShippingShare = Number((order.shippingFee * appShipPct).toFixed(2));
+
+      const driverTotal = Number((driverShippingShare + order.tip + order.riskBonus + (order.maniobrasFee || 0)).toFixed(2));
+      const appTotal = Number((appFoodAmount + appShippingShare).toFixed(2));
+      const clientPaid = Number((order.foodSubtotal + order.shippingFee + order.tip + order.riskBonus + (order.maniobrasFee || 0)).toFixed(2));
+
+      return {
+        isSmallFirstTierFood,
+        hasQuadPass,
+        driverShipPct,
+        appShipPct,
+        ruleApplied,
+        restaurantAmount,
+        appFoodAmount,
+        driverShippingShare,
+        appShippingShare,
+        driverTotal,
+        appTotal,
+        clientPaid
+      };
+    }
+
+    // =========================================================================
+    // ACCIONES DE NAVEGACIÓN Y LOGOTIPO SILENCIOSO (7 CLICS)
+    // =========================================================================
+    function handleBurgerLogoTap() {
+      state.burgerTaps += 1;
+      clearTimeout(state.burgerTimer);
+      state.burgerTimer = setTimeout(() => {
+        state.burgerTaps = 0;
+      }, 4000);
+
+      if (state.burgerTaps >= 7) {
+        state.burgerTaps = 0;
+        state.view = 'admin';
+        render();
+      }
+    }
+
+    function navigate(viewName) {
+      state.view = viewName;
+      if (viewName === 'food') {
+        state.foodSubView = 'feed';
+      }
+      render();
+    }
+
+    function quickAccessRole(roleKey) {
+      const map = {
+        cliente: { view: 'food', role: 'Cliente', user: 'Alejandro M.' },
+        restaurante: { view: 'restaurant', role: 'Restaurante / Corresponsal', user: 'Burritos El Crisol JRZ' },
+        repartidor: { view: 'driver', role: 'Repartidor', user: 'Carlos Méndez · #104' },
+        envio: { view: 'envio', role: 'EnvíoJRZ', user: 'Alejandro M.' },
+        admin: { view: 'admin', role: 'Administración', user: 'Dirección General' }
+      };
+      const target = map[roleKey];
+      if (!target) return;
+      state.session.role = target.role;
+      state.session.userName = target.user;
+      state.view = target.view;
+      if (target.view === 'food') state.foodSubView = 'feed';
+      render();
+    }
+
+    function submitLoginForm(e) {
+      e.preventDefault();
+      const userVal = document.getElementById('login-user')?.value.trim();
+      const roleVal = document.getElementById('login-role')?.value || 'cliente';
+      if (!userVal) {
+        notify('Ingresa tu teléfono o correo electrónico', 'red');
+        return;
+      }
+      quickAccessRole(roleVal);
+      state.session.userName = userVal;
+      render();
+    }
+
+    // =========================================================================
+    // ACCIONES EL HONESTO FOOD (CLIENTE)
+    // =========================================================================
+    function openRestaurant(storeId) {
+      state.selectedStoreId = storeId;
+      state.foodSubView = 'store';
+      render();
+    }
+
+    function addToCart(storeId, itemId) {
+      const store = state.stores.find(s => s.id === storeId);
+      const item = store?.items.find(i => i.id === itemId);
+      if (!store || !item) return;
+
+      if (state.cart.length > 0 && state.cart[0].storeId !== store.id) {
+        state.cart = [];
+        notify(`Nuevo pedido iniciado en ${store.name}`, 'amber');
+      }
+
+      const prevPts = state.cart.reduce((s, c) => s + c.points * c.qty, 0);
+      const existing = state.cart.find(c => c.itemId === item.id);
+      if (existing) {
+        existing.qty += 1;
+      } else {
+        state.cart.push({
+          storeId: store.id,
+          storeName: store.name,
+          itemId: item.id,
+          name: item.name,
+          price: item.price,
+          points: item.points,
+          thermal: item.thermal,
+          qty: 1
+        });
+      }
+
+      const newPts = state.cart.reduce((s, c) => s + c.points * c.qty, 0);
+      const prevTier = getLoadTierInfo(prevPts);
+      const newTier = getLoadTierInfo(newPts);
+      if (prevTier.unit !== newTier.unit && newPts > 4) {
+        notify(`Carga actualizada (${newPts} pts): asignado a ${newTier.unit}`, 'amber');
+      } else {
+        notify(`Agregado: ${item.name}`, 'emerald');
+      }
+      render();
+    }
+
+    function updateCartQty(itemId, delta) {
+      const idx = state.cart.findIndex(c => c.itemId === itemId);
+      if (idx === -1) return;
+      state.cart[idx].qty += delta;
+      if (state.cart[idx].qty <= 0) {
+        state.cart.splice(idx, 1);
+      }
+      if (state.cart.length === 0 && state.foodSubView === 'checkout') {
+        state.foodSubView = 'store';
+      }
+      render();
+    }
+
+    function placeFoodOrder() {
+      const totals = computeCartTotals();
+      if (totals.count === 0) return;
+
+      const pin = String(Math.floor(1000 + Math.random() * 9000));
+      const newOrder = {
+        id: 'ORD-' + Math.floor(1000 + Math.random() * 9000),
+        type: 'food',
+        storeName: state.cart[0].storeName,
+        summary: state.cart.map(c => `${c.qty}x ${c.name}`).join(' + '),
+        address: state.session.address,
+        distanceKm: totals.dist,
+        totalPoints: totals.totalPoints,
+        unitAssigned: totals.tier.unit,
+        thermal: totals.thermal,
+        foodSubtotal: totals.foodSubtotal,
+        shippingFee: totals.shippingFee,
+        tip: totals.tipAmount,
+        riskBonus: totals.riskBonus,
+        maniobrasFee: 0,
+        pin,
+        status: 'preparando',
+        quadPassAtOrder: state.driver.quadPassActive
+      };
+
+      state.orders.unshift(newOrder);
+      state.activeOrderId = newOrder.id;
+      state.selectedAuditOrderId = newOrder.id;
+      state.cart = [];
+      state.foodSubView = 'tracking';
+      notify(`Pago con tarjeta aprobado · PIN de entrega: ${pin}`, 'emerald');
+      render();
+    }
+
+    // =========================================================================
+    // ACCIONES RESTAURANTE, REPARTIDOR Y ENVÍOJRZ
+    // =========================================================================
+    function validateOrderPin(orderId, inputId, roleLabel) {
+      const order = state.orders.find(o => o.id === orderId);
+      const entered = (document.getElementById(inputId)?.value || '').trim();
+      if (!order) return;
+      if (entered !== order.pin) {
+        notify('El PIN de 4 dígitos no coincide', 'red');
+        return;
+      }
+      order.status = 'entregado';
+      const econ = evaluateOrderEconomics(order, roleLabel === 'driver');
+      if (roleLabel === 'driver') {
+        state.driver.walletToday = Number((state.driver.walletToday + econ.driverTotal).toFixed(2));
+      }
+      state.selectedAuditOrderId = order.id;
+      notify(`Orden ${order.id} entregada y validada con PIN ${order.pin}`, 'emerald');
+      render();
+    }
+
+    function takeDriverOrder(orderId) {
+      const order = state.orders.find(o => o.id === orderId);
+      if (!order) return;
+      const activeCount = state.orders.filter(o => o.status === 'en_ruta').length;
+      const maxOrders = state.driver.quadPassActive ? 6 : 3;
+
+      if (activeCount >= maxOrders) {
+        notify(
+          state.driver.quadPassActive
+            ? 'Has alcanzado el máximo de 6 pedidos agrupados en este corredor'
+            : 'Activa el Pase Cuatrimestral para llevar de 4 a 6 pedidos en ruta',
+          'amber'
+        );
+        return;
+      }
+
+      if (order.type === 'food' && order.thermal === 'caliente' && order.distanceKm > 3.5 && activeCount >= 2) {
+        notify('Comida caliente agrupada requiere rango corto (≤ 3.5 km)', 'red');
+        return;
+      }
+
+      order.status = 'en_ruta';
+      order.quadPassAtOrder = state.driver.quadPassActive;
+      notify(`Pedido ${order.id} asignado a tu ruta (${activeCount + 1}/${maxOrders})`, 'emerald');
+      render();
+    }
+
+    function createEnvioOrder() {
+      const baseRates = { moto: 66, carro: 110, troca: 170 };
+      const unitNames = { moto: 'Moto', carro: 'Carro', troca: 'Troca' };
+      const dist = Number(state.envio.distanceKm) || 4.5;
+      const extraKmFee = dist > 3.0 ? Number(((dist - 3.0) * 7.50).toFixed(2)) : 0;
+      const shippingFee = Number((baseRates[state.envio.unit] + extraKmFee).toFixed(2));
+      const maniobrasFee = (state.envio.unit === 'troca' && state.envio.maniobras) ? 60.00 : 0.00;
+      const riskBonus = state.envio.highRisk ? 10.00 : 0.00;
+      const origin = document.getElementById('envio-origin')?.value.trim() || state.envio.origin;
+      const dest = document.getElementById('envio-dest')?.value.trim() || state.envio.destination;
+      const desc = document.getElementById('envio-desc')?.value.trim() || state.envio.description;
+      const pin = String(Math.floor(1000 + Math.random() * 9000));
+
+      const newEnvio = {
+        id: 'ENV-' + Math.floor(1000 + Math.random() * 9000),
+        type: 'envio',
+        storeName: 'EnvíoJRZ Paquetería',
+        summary: `${unitNames[state.envio.unit]}: ${desc}`,
+        address: `${origin} → ${dest} (${dist.toFixed(1)} km)`,
+        distanceKm: dist,
+        totalPoints: state.envio.unit === 'troca' ? 16 : state.envio.unit === 'carro' ? 8 : 3,
+        unitAssigned: unitNames[state.envio.unit],
+        thermal: 'n/a',
+        foodSubtotal: 0,
+        shippingFee,
+        tip: 15.00,
+        riskBonus,
+        maniobrasFee,
+        pin,
+        status: 'preparando',
+        quadPassAtOrder: state.driver.quadPassActive
+      };
+
+      state.orders.unshift(newEnvio);
+      state.selectedAuditOrderId = newEnvio.id;
+      notify(`Envío registrado · PIN de entrega: ${pin}`, 'emerald');
+      render();
+    }
+
+    // =========================================================================
+    // PANTALLA 1: INICIO (HOME LIMPIO Y PROFESIONAL)
+    // =========================================================================
+    function renderHome() {
+      return `
+        <header class="px-5 pt-5 pb-4 flex items-center justify-between border-b border-slate-800/80 bg-[#0d1424]">
+          <div class="flex items-center gap-3">
+            <!-- Logotipo hamburguesita (7 clics silenciosos abren Administración) -->
+            <button type="button" onclick="handleBurgerLogoTap()" aria-label="EnvíoJRZ y El Honesto Food"
+              class="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-500 to-emerald-500 p-[2px] shadow-lg shadow-amber-500/15 active:scale-95 transition">
+              <div class="w-full h-full rounded-[14px] bg-[#0b1120] flex items-center justify-center">
+                <svg width="26" height="26" viewBox="0 0 48 48" fill="none">
+                  <path d="M10 20C10 13.5 16.2 9 24 9C31.8 9 38 13.5 38 20H10Z" fill="#F59E0B"/>
+                  <circle cx="19" cy="14" r="1.2" fill="#FEF3C7"/>
+                  <circle cx="24" cy="12.5" r="1.2" fill="#FEF3C7"/>
+                  <circle cx="29" cy="14.5" r="1.2" fill="#FEF3C7"/>
+                  <path d="M9 24.5C11.5 23 14 26 16.5 24.5C19 23 21.5 26 24 24.5C26.5 23 29 26 31.5 24.5C34 23 36.5 26 39 24.5" stroke="#10B981" stroke-width="3.2" stroke-linecap="round"/>
+                  <rect x="9" y="28.5" width="30" height="4" rx="2" fill="#B45309"/>
+                  <path d="M10 35H38C38 38.3 35.3 40 32 40H16C12.7 40 10 38.3 10 35Z" fill="#FBBF24"/>
+                </svg>
+              </div>
+            </button>
+            <div>
+              <div class="text-sm font-extrabold tracking-tight text-white">EnvíoJRZ &amp; El Honesto</div>
+              <div class="text-[11px] font-medium text-emerald-400 flex items-center gap-1">
+                <span>📍</span> Ciudad Juárez, Chih.
+              </div>
+            </div>
+          </div>
+
+          <button type="button" onclick="navigate('login')"
+            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-100 transition">
+            Iniciar Sesión
+          </button>
+        </header>
+
+        <main class="flex-1 px-5 py-6 flex flex-col justify-between">
+          <div class="space-y-5">
+            <div>
+              <span class="inline-block px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-bold">
+                Comida Local · Envíos · Minifletes
+              </span>
+              <h1 class="text-2xl font-black tracking-tight text-white mt-2.5 leading-snug">
+                Todo Ciudad Juárez en una sola plataforma
+              </h1>
+              <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                Pide tus platillos favoritos, envía paquetes o conéctate a repartir con entregas verificadas por PIN de 4 dígitos.
+              </p>
+            </div>
+
+            <!-- 3 Tarjetas Principales -->
+            <div class="space-y-3.5">
+              <!-- Tarjeta 1: Pedir Comida · El Honesto Food -->
+              <button type="button" onclick="navigate('food')"
+                class="w-full text-left rounded-3xl p-[1px] bg-gradient-to-r from-amber-500 to-orange-500 shadow-lg shadow-amber-500/15 active:scale-[0.99] transition">
+                <div class="rounded-[23px] bg-gradient-to-br from-amber-500 via-amber-500 to-orange-600 p-4 text-slate-950 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <div class="w-12 h-12 rounded-2xl bg-black/15 flex items-center justify-center text-2xl shrink-0">🌮</div>
+                    <div class="min-w-0">
+                      <div class="text-[10px] font-extrabold uppercase tracking-wider opacity-80">Restaurantes Locales</div>
+                      <div class="text-base font-black leading-tight mt-0.5">Pedir Comida · El Honesto Food</div>
+                      <div class="text-xs font-semibold opacity-85 mt-1 truncate">Burritos, tacos, mariscos y charolas a domicilio</div>
+                    </div>
+                  </div>
+                  <span class="text-xl font-black shrink-0">→</span>
+                </div>
+              </button>
+
+              <!-- Tarjeta 2: Entrar como Repartidor -->
+              <button type="button" onclick="navigate('driver')"
+                class="w-full text-left rounded-3xl p-[1px] bg-gradient-to-r from-yellow-400 to-amber-400 shadow-lg shadow-yellow-500/15 active:scale-[0.99] transition">
+                <div class="rounded-[23px] bg-gradient-to-br from-yellow-400 via-yellow-400 to-amber-500 p-4 text-slate-950 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <div class="w-12 h-12 rounded-2xl bg-black/15 flex items-center justify-center text-2xl shrink-0">🛵</div>
+                    <div class="min-w-0">
+                      <div class="text-[10px] font-extrabold uppercase tracking-wider opacity-80">Socios Repartidores</div>
+                      <div class="text-base font-black leading-tight mt-0.5">Entrar como Repartidor</div>
+                      <div class="text-xs font-semibold opacity-85 mt-1 truncate">Moto, Carro o Troca · Rutas y Pase Cuatrimestral</div>
+                    </div>
+                  </div>
+                  <span class="text-xl font-black shrink-0">→</span>
+                </div>
+              </button>
+
+              <!-- Tarjeta 3: Envíos y Paquetería · EnvíoJRZ -->
+              <button type="button" onclick="navigate('envio')"
+                class="w-full text-left rounded-3xl p-[1px] bg-gradient-to-r from-emerald-500 to-teal-500 shadow-lg shadow-emerald-500/15 active:scale-[0.99] transition">
+                <div class="rounded-[23px] bg-gradient-to-br from-emerald-500 via-emerald-500 to-teal-600 p-4 text-slate-950 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <div class="w-12 h-12 rounded-2xl bg-black/15 flex items-center justify-center text-2xl shrink-0">📦</div>
+                    <div class="min-w-0">
+                      <div class="text-[10px] font-extrabold uppercase tracking-wider opacity-80">Logística Urbana</div>
+                      <div class="text-base font-black leading-tight mt-0.5">Envíos y Paquetería · EnvíoJRZ</div>
+                      <div class="text-xs font-semibold opacity-85 mt-1 truncate">Mandados, paquetería y minifletes en toda la ciudad</div>
+                    </div>
+                  </div>
+                  <span class="text-xl font-black shrink-0">→</span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Pie institucional limpio -->
+          <div class="pt-6 flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-800/60 mt-6">
+            <span>Pago 100% Digital · PIN de Seguridad</span>
+            <span class="text-slate-400 font-semibold">Ciudad Juárez, Chih.</span>
+          </div>
+        </main>
+      `;
+    }
+
+    // =========================================================================
+    // PANTALLA 2: INICIO DE SESIÓN (CON BOTONES DISCRETOS DE ACCESO POR PERFIL)
+    // =========================================================================
+    function renderLogin() {
+      return `
+        <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
+          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            ← Inicio
+          </button>
+          <span class="text-sm font-extrabold text-white">Iniciar Sesión</span>
+          <span class="w-14"></span>
+        </header>
+
+        <main class="flex-1 p-5 flex flex-col justify-between">
+          <div class="space-y-5">
+            <div class="bg-[#111827] border border-slate-800 rounded-3xl p-5 space-y-4">
+              <div>
+                <h2 class="text-lg font-black text-white">Bienvenido a EnvíoJRZ</h2>
+                <p class="text-xs text-slate-400 mt-1">Ingresa tus datos para continuar en Ciudad Juárez.</p>
+              </div>
+
+              <form onsubmit="submitLoginForm(event)" class="space-y-3.5">
+                <div>
+                  <label class="block text-xs font-bold text-slate-300 mb-1.5">Perfil de acceso</label>
+                  <select id="login-role" class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2.5 text-xs font-semibold text-white outline-none focus:border-amber-500">
+                    <option value="cliente">Cliente · El Honesto Food</option>
+                    <option value="restaurante">Restaurante / Corresponsal</option>
+                    <option value="repartidor">Repartidor JRZ</option>
+                    <option value="envio">EnvíoJRZ Paquetería</option>
+                    <option value="admin">Administración</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="block text-xs font-bold text-slate-300 mb-1.5">Teléfono (656) o Correo</label>
+                  <input id="login-user" type="text" value="656-284-9104" placeholder="656-000-0000"
+                    class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500" />
+                </div>
+
+                <div>
+                  <label class="block text-xs font-bold text-slate-300 mb-1.5">Contraseña</label>
+                  <input id="login-pass" type="password" value="••••••••"
+                    class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500" />
+                </div>
+
+                <button type="submit"
+                  class="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm shadow-lg">
+                  Continuar
+                </button>
+              </form>
+            </div>
+
+            <!-- Accesos rápidos discretos por perfil -->
+            <div class="bg-[#111827]/70 border border-slate-800/80 rounded-2xl p-4 space-y-2.5">
+              <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Acceso directo por perfil</div>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" onclick="quickAccessRole('cliente')"
+                  class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-amber-300 text-left">
+                  Acceso Cliente
+                </button>
+                <button type="button" onclick="quickAccessRole('restaurante')"
+                  class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-orange-300 text-left">
+                  Acceso Restaurante / Corresponsal
+                </button>
+                <button type="button" onclick="quickAccessRole('repartidor')"
+                  class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-yellow-300 text-left">
+                  Acceso Repartidor
+                </button>
+                <button type="button" onclick="quickAccessRole('envio')"
+                  class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-emerald-300 text-left">
+                  Acceso EnvíoJRZ
+                </button>
+                <button type="button" onclick="quickAccessRole('admin')"
+                  class="col-span-2 px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-purple-300 text-center">
+                  Acceso Administración
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="text-center text-[11px] text-slate-500 pt-4">
+            EnvíoJRZ &amp; El Honesto Food · Ciudad Juárez
+          </div>
+        </main>
+      `;
+    }
+
+    // =========================================================================
+    // PANTALLA 3: EL HONESTO FOOD (CLIENTE — ESTILO UBER EATS LIMPIO)
+    // =========================================================================
+    function renderFood() {
+      const totals = computeCartTotals();
+      const categories = ['Todos', 'Burritos', 'Tacos', 'Hamburguesas', 'Mariscos', 'Charolas', 'Bebidas'];
+      const catIcons = { Todos: '🍽️', Burritos: '🌯', Tacos: '🌮', Hamburguesas: '🍔', Mariscos: '🦐', Charolas: '🥘', Bebidas: '🥤' };
+
+      // Subvista Seguimiento de Orden Activa
+      if (state.foodSubView === 'tracking') {
+        const order = state.orders.find(o => o.id === state.activeOrderId) || state.orders.find(o => o.type === 'food');
+        return `
+          <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
+            <button type="button" onclick="state.foodSubView='feed'; render()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+              ← Restaurantes
+            </button>
+            <span class="text-xs font-black text-amber-400">Orden ${order.id}</span>
+            <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+              Inicio
+            </button>
+          </header>
+
+          <main class="flex-1 p-4 space-y-4 overflow-y-auto">
+            <!-- Tarjeta PIN de 4 Dígitos -->
+            <div class="rounded-3xl bg-gradient-to-r from-amber-500/20 to-orange-500/10 border border-amber-500/40 p-4 flex items-center justify-between gap-3">
+              <div>
+                <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-400">Código de Recepción</div>
+                <div class="text-sm font-black text-white mt-0.5">PIN de entrega de 4 dígitos</div>
+                <div class="text-xs text-slate-300 mt-1">Comparte este código al repartidor cuando llegue a tu domicilio.</div>
+              </div>
+              <div class="bg-[#090d16] border-2 border-amber-400 rounded-2xl px-4 py-2.5 text-center shrink-0">
+                <div class="text-[9px] font-bold text-slate-400">PIN</div>
+                <div class="text-2xl font-black tracking-widest text-amber-400">${order.pin}</div>
+              </div>
+            </div>
+
+            <!-- Estado y Unidad Asignada -->
+            <div class="bg-[#111827] border border-slate-800 rounded-3xl p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <div class="text-xs text-slate-400">${order.storeName}</div>
+                  <div class="text-base font-black text-white">
+                    ${order.status === 'entregado' ? 'Pedido Entregado' : order.status === 'en_ruta' ? 'Repartidor en camino' : 'Preparando tu orden'}
+                  </div>
+                </div>
+                <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
+                  ${order.unitAssigned}
+                </span>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2 pt-1">
+                <div class="space-y-1">
+                  <div class="h-1.5 rounded-full bg-amber-500"></div>
+                  <div class="text-[10px] font-bold text-amber-300">1. Cocina</div>
+                </div>
+                <div class="space-y-1">
+                  <div class="h-1.5 rounded-full ${order.status !== 'preparando' ? 'bg-amber-500' : 'bg-slate-800'}"></div>
+                  <div class="text-[10px] font-bold ${order.status !== 'preparando' ? 'text-amber-300' : 'text-slate-500'}">2. En ruta</div>
+                </div>
+                <div class="space-y-1">
+                  <div class="h-1.5 rounded-full ${order.status === 'entregado' ? 'bg-emerald-500' : 'bg-slate-800'}"></div>
+                  <div class="text-[10px] font-bold ${order.status === 'entregado' ? 'text-emerald-300' : 'text-slate-500'}">3. Entregado</div>
+                </div>
+              </div>
+
+              <div class="pt-2 border-t border-slate-800 text-xs space-y-1.5 text-slate-300">
+                <div class="flex justify-between"><span class="text-slate-400">Dirección:</span><span class="font-semibold text-right">${order.address}</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Distancia estimada:</span><span class="font-semibold">${order.distanceKm.toFixed(1)} km</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Carga del pedido:</span><span class="font-semibold">${order.totalPoints} pts (${order.unitAssigned})</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Total pagado (Tarjeta):</span><span class="font-black text-amber-400">${formatMXN(order.foodSubtotal + order.shippingFee + order.tip + order.riskBonus)}</span></div>
+              </div>
+            </div>
+          </main>
+        `;
+      }
+
+      // Subvista Carrito y Checkout (STRICT: Cliente NO ve porcentajes internos de repartidor, restaurante ni socios)
+      if (state.foodSubView === 'checkout') {
+        return `
+          <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
+            <button type="button" onclick="state.foodSubView='store'; render()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+              ← Menú
+            </button>
+            <span class="text-sm font-black text-white">Tu Pedido</span>
+            <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+              Inicio
+            </button>
+          </header>
+
+          <main class="flex-1 p-4 space-y-4 overflow-y-auto pb-8">
+            <!-- Asignación automática de unidad por Puntos de Carga -->
+            <div class="rounded-2xl bg-amber-500/10 border border-amber-500/35 p-3.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-amber-300">🚚 Unidad asignada: ${totals.tier.unit}</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[11px] font-bold">${totals.totalPoints} pts carga</span>
+              </div>
+              <p class="text-[11px] text-slate-300 mt-1">
+                ${totals.tier.tierName}. La unidad se ajusta automáticamente según el volumen y peso de tus platillos.
+              </p>
+            </div>
+
+            <!-- Control deslizante de distancia -->
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-slate-200">Distancia estimada de entrega</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-slate-800 text-amber-400 text-xs font-black">${totals.dist.toFixed(1)} km</span>
+              </div>
+              <input type="range" min="1.0" max="12.0" step="0.5" value="${totals.dist}"
+                oninput="state.distanceKm=parseFloat(this.value); render()" class="w-full cursor-pointer" />
+              <div class="flex justify-between text-[11px] text-slate-400">
+                <span>1.0 km</span>
+                <span>Tarifa base hasta 3.0 km ($40.00)</span>
+                <span>12.0 km</span>
+              </div>
+            </div>
+
+            <!-- Platillos en el carrito -->
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-white">${state.cart[0]?.storeName || 'Platillos seleccionados'}</span>
+                <button type="button" onclick="state.foodSubView='store'; render()" class="text-xs font-bold text-amber-400">+ Agregar más</button>
+              </div>
+              ${state.cart.map(c => `
+                <div class="flex items-center justify-between bg-[#090d16] border border-slate-800 rounded-xl p-2.5 gap-2">
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-white truncate">${c.name}</div>
+                    <div class="text-[11px] text-slate-400">${formatMXN(c.price)} c/u · ${c.points} pt${c.points > 1 ? 's' : ''}</div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" onclick="updateCartQty('${c.itemId}', -1)" class="w-7 h-7 rounded-lg bg-slate-800 font-black text-sm">−</button>
+                    <span class="text-xs font-black w-4 text-center">${c.qty}</span>
+                    <button type="button" onclick="updateCartQty('${c.itemId}', 1)" class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-sm">+</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+
+            <!-- Dirección y Método de Pago 100% Tarjeta Digital -->
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-3">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-400 mb-1">Dirección de entrega</label>
+                <input type="text" value="${state.session.address}" onchange="state.session.address=this.value"
+                  class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500" />
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <span class="text-[11px] font-bold text-slate-400">Pago 100% Tarjeta Digital</span>
+                  <span class="text-[10px] font-extrabold text-emerald-400">Cero Efectivo</span>
+                </div>
+                <select onchange="state.paymentCard=this.value"
+                  class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs font-semibold text-white outline-none">
+                  <option ${state.paymentCard === 'Visa Digital •••• 4829' ? 'selected' : ''}>Visa Digital •••• 4829</option>
+                  <option ${state.paymentCard === 'Mastercard •••• 9102' ? 'selected' : ''}>Mastercard •••• 9102</option>
+                  <option ${state.paymentCard === 'Apple Pay / Google Pay' ? 'selected' : ''}>Apple Pay / Google Pay</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Propina y Zona de Alto Riesgo -->
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-3">
+              <div class="text-xs font-bold text-white">Propina opcional</div>
+              <div class="grid grid-cols-5 gap-1.5">
+                ${[0, 10, 15, 20, 'custom'].map(opt => `
+                  <button type="button" onclick="state.tipPercent=${typeof opt === 'string' ? `'${opt}'` : opt}; render()"
+                    class="py-2 rounded-xl text-xs font-extrabold border ${state.tipPercent === opt ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-[#090d16] text-slate-300 border-slate-800'}">
+                    ${opt === 'custom' ? 'Libre' : opt + '%'}
+                  </button>
+                `).join('')}
+              </div>
+
+              ${state.tipPercent === 'custom' ? `
+                <div class="flex items-center justify-between pt-1">
+                  <span class="text-xs text-slate-400">Monto libre ($ MXN):</span>
+                  <input type="number" min="0" value="${state.customTip}" oninput="state.customTip=this.value; render()"
+                    class="w-28 rounded-xl bg-[#090d16] border border-slate-700 px-3 py-1.5 text-xs text-white text-right" />
+                </div>
+              ` : ''}
+
+              <label class="flex items-center justify-between bg-[#090d16] border border-slate-800 rounded-xl p-2.5 cursor-pointer">
+                <div>
+                  <div class="text-xs font-bold text-rose-300">Zona de Alto Riesgo (+$10.00 MXN)</div>
+                  <div class="text-[10px] text-slate-400">Anapra / Aztecas / Nuevo Hipódromo</div>
+                </div>
+                <input type="checkbox" ${state.highRiskZone ? 'checked' : ''} onchange="state.highRiskZone=this.checked; render()"
+                  class="w-4 h-4 accent-rose-500" />
+              </label>
+            </div>
+
+            <!-- Resumen Limpio del Cliente (SIN porcentajes internos) -->
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-2 text-xs">
+              <div class="flex justify-between text-slate-400">
+                <span>Subtotal platillos (${totals.count} art.):</span>
+                <span class="font-bold text-white">${formatMXN(totals.foodSubtotal)}</span>
+              </div>
+              <div class="flex justify-between text-slate-400">
+                <span>Envío (${totals.dist.toFixed(1)} km · ${totals.tier.unit}):</span>
+                <span class="font-bold text-white">${formatMXN(totals.shippingFee)}</span>
+              </div>
+              <div class="flex justify-between text-slate-400">
+                <span>Propina:</span>
+                <span class="font-bold text-white">${formatMXN(totals.tipAmount)}</span>
+              </div>
+              ${totals.riskBonus > 0 ? `
+                <div class="flex justify-between text-rose-300">
+                  <span>Cargo zona de riesgo:</span>
+                  <span class="font-bold">+${formatMXN(totals.riskBonus)}</span>
+                </div>
+              ` : ''}
+
+              <div class="flex justify-between items-center text-base font-black pt-2.5 border-t border-slate-800">
+                <span>Total a pagar</span>
+                <span class="text-amber-400">${formatMXN(totals.grandTotal)}</span>
+              </div>
+
+              <button type="button" onclick="placeFoodOrder()"
+                class="w-full mt-2 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm shadow-lg active:scale-[0.99] transition">
+                Confirmar y Pagar (${formatMXN(totals.grandTotal)})
+              </button>
+            </div>
+          </main>
+        `;
+      }
+
+      // Subvista Menú Interno de Restaurante
+      if (state.foodSubView === 'store') {
+        const store = state.stores.find(s => s.id === state.selectedStoreId) || state.stores[0];
+        return `
+          <div class="flex-1 flex flex-col relative pb-20">
+            <div class="bg-gradient-to-br ${store.gradient} p-4 pb-5">
+              <div class="flex items-center justify-between">
+                <button type="button" onclick="state.foodSubView='feed'; render()"
+                  class="w-9 h-9 rounded-full bg-black/50 text-white font-black flex items-center justify-center">←</button>
+                <span class="px-3 py-1 rounded-full bg-black/50 text-white text-xs font-bold">⏱️ ${store.eta}</span>
+              </div>
+              <div class="flex items-end justify-between mt-4">
+                <div>
+                  <span class="px-2.5 py-0.5 rounded-full bg-black/45 text-amber-200 text-[10px] font-bold">★ ${store.rating} · ${store.corridor}</span>
+                  <h2 class="text-xl font-black text-white mt-1">${store.name}</h2>
+                </div>
+                <span class="text-5xl">${store.emoji}</span>
+              </div>
+            </div>
+
+            <main class="p-4 space-y-3 overflow-y-auto">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Menú disponible</div>
+              ${store.items.map(item => {
+                const inCart = state.cart.find(c => c.itemId === item.id);
+                return `
+                  <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap gap-1.5 mb-1.5">
+                        <span class="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[10px] font-bold">
+                          ⚖️ ${item.loadLabel}
+                        </span>
+                        <span class="px-2 py-0.5 rounded-full ${item.thermal === 'fria' ? 'bg-cyan-500/15 text-cyan-300' : 'bg-amber-500/15 text-amber-300'} text-[10px] font-bold">
+                          ${item.thermal === 'fria' ? '❄️ Fría' : '🔥 Caliente'}
+                        </span>
+                      </div>
+                      <div class="text-sm font-extrabold text-white">${item.name}</div>
+                      <p class="text-xs text-slate-400 mt-0.5 leading-snug">${item.desc}</p>
+                      <div class="text-sm font-black text-emerald-400 mt-2">${formatMXN(item.price)}</div>
+                    </div>
+
+                    <div class="shrink-0">
+                      ${inCart ? `
+                        <div class="flex items-center gap-1.5 bg-[#090d16] border border-amber-500/40 rounded-xl p-1">
+                          <button type="button" onclick="updateCartQty('${item.id}', -1)" class="w-7 h-7 rounded-lg bg-slate-800 font-black text-sm">−</button>
+                          <span class="text-xs font-black text-amber-400 px-1">${inCart.qty}</span>
+                          <button type="button" onclick="updateCartQty('${item.id}', 1)" class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-sm">+</button>
+                        </div>
+                      ` : `
+                        <button type="button" onclick="addToCart('${store.id}', '${item.id}')"
+                          class="w-9 h-9 rounded-full bg-amber-500 text-slate-950 text-xl font-black flex items-center justify-center shadow">
+                          +
+                        </button>
+                      `}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </main>
+
+            ${totals.count > 0 ? `
+              <button type="button" onclick="state.foodSubView='checkout'; render()"
+                class="fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-[408px] py-3.5 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm flex items-center justify-between shadow-2xl">
+                <span class="bg-black/15 px-2.5 py-1 rounded-xl text-xs">Ver carrito · ${totals.count} art. (${totals.totalPoints} pts)</span>
+                <span>${formatMXN(totals.foodSubtotal)}</span>
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      // Subvista Feed Principal de Restaurantes
+      const query = state.foodSearch.trim().toLowerCase();
+      const filteredStores = state.stores.filter(st => {
+        const matchCat = state.foodCategory === 'Todos'
+          || st.category === state.foodCategory
+          || (state.foodCategory === 'Charolas' && st.items.some(i => i.points >= 3))
+          || (state.foodCategory === 'Bebidas' && st.items.some(i => i.thermal === 'fria' && i.points === 1));
+        const matchQuery = !query
+          || st.name.toLowerCase().includes(query)
+          || st.items.some(i => i.name.toLowerCase().includes(query));
+        return matchCat && matchQuery;
+      });
+
+      const activeFoodOrder = state.orders.find(o => o.type === 'food' && o.status !== 'entregado');
+
+      return `
+        <header class="px-4 py-3 border-b border-slate-800 bg-[#0d1424] space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="text-[10px] font-extrabold uppercase text-amber-400">Entregar en Ciudad Juárez</div>
+              <input type="text" value="${state.session.address}" onchange="state.session.address=this.value"
+                class="w-full bg-transparent text-xs font-bold text-white outline-none truncate" />
+            </div>
+            <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 shrink-0">
+              Inicio
+            </button>
+          </div>
+          <input type="text" value="${state.foodSearch}" oninput="state.foodSearch=this.value; render()"
+            placeholder="Buscar burritos, tacos, mariscos, charolas..."
+            class="w-full rounded-2xl bg-[#090d16] border border-slate-800 px-3.5 py-2 text-xs text-white outline-none focus:border-amber-500" />
+        </header>
+
+        <main class="flex-1 p-4 space-y-4 overflow-y-auto pb-24">
+          ${activeFoodOrder ? `
+            <button type="button" onclick="state.activeOrderId='${activeFoodOrder.id}'; state.foodSubView='tracking'; render()"
+              class="w-full text-left rounded-2xl bg-emerald-500/15 border border-emerald-500/40 p-3 flex items-center justify-between">
+              <div>
+                <div class="text-[10px] font-black uppercase text-emerald-400">Pedido en curso · PIN ${activeFoodOrder.pin}</div>
+                <div class="text-xs font-bold text-white mt-0.5">${activeFoodOrder.storeName}</div>
+              </div>
+              <span class="text-xs font-black text-emerald-300">Ver estado →</span>
+            </button>
+          ` : ''}
+
+          <!-- Categorías -->
+          <div class="flex gap-2 overflow-x-auto no-scrollbar">
+            ${categories.map(cat => `
+              <button type="button" onclick="state.foodCategory='${cat}'; render()"
+                class="px-3 py-2 rounded-2xl border text-xs font-bold shrink-0 flex items-center gap-1.5 ${state.foodCategory === cat ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-[#111827] border-slate-800 text-slate-400'}">
+                <span>${catIcons[cat]}</span>
+                <span>${cat}</span>
+              </button>
+            `).join('')}
+          </div>
+
+          <!-- Lista de Restaurantes -->
+          <div class="space-y-3.5">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-black text-white">Restaurantes locales (${filteredStores.length})</h2>
+              <span class="text-[11px] font-semibold text-slate-400">Envío desde $40.00 MXN</span>
+            </div>
+
+            ${filteredStores.map(st => `
+              <div onclick="openRestaurant('${st.id}')"
+                class="rounded-3xl bg-[#111827] border border-slate-800 overflow-hidden cursor-pointer active:scale-[0.99] transition">
+                <div class="h-28 bg-gradient-to-br ${st.gradient} p-3.5 flex flex-col justify-between">
+                  <div class="flex justify-between items-center">
+                    <span class="px-2.5 py-0.5 rounded-full bg-black/55 text-[10px] font-bold text-white">${st.corridor}</span>
+                    <span class="px-2.5 py-0.5 rounded-full bg-black/55 text-[10px] font-bold text-amber-300">★ ${st.rating}</span>
+                  </div>
+                  <div class="flex justify-between items-end">
+                    <span class="px-2.5 py-1 rounded-xl bg-black/55 text-[11px] font-bold text-white">⏱️ ${st.eta}</span>
+                    <span class="text-4xl">${st.emoji}</span>
+                  </div>
+                </div>
+                <div class="p-3.5 flex items-center justify-between">
+                  <div>
+                    <h3 class="text-sm font-black text-white">${st.name}</h3>
+                    <div class="text-xs text-slate-400 mt-0.5">${st.category} · Pago digital · PIN 4 dígitos</div>
+                  </div>
+                  <span class="text-xs font-extrabold text-amber-400">Ver menú →</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </main>
+
+        ${totals.count > 0 ? `
+          <button type="button" onclick="state.foodSubView='checkout'; render()"
+            class="fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-[408px] py-3.5 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm flex items-center justify-between shadow-2xl">
+            <span class="bg-black/15 px-2.5 py-1 rounded-xl text-xs">Ver carrito · ${totals.count} art. (${totals.totalPoints} pts)</span>
+            <span>${formatMXN(totals.foodSubtotal)}</span>
+          </button>
+        ` : ''}
+      `;
+    }
+
+    // =========================================================================
+    // PANTALLA 4: RESTAURANTE / CORRESPONSAL (85% LOCAL / 15% APP + PIN 4 DÍGITOS)
+    // =========================================================================
+    function renderRestaurant() {
+      const foodOrders = state.orders.filter(o => o.type === 'food');
+      const totalLocal = foodOrders.reduce((s, o) => s + o.foodSubtotal * 0.85, 0);
+
+      return `
+        <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
+          <div>
+            <div class="text-[10px] font-extrabold uppercase text-amber-400">Panel Restaurante / Corresponsal</div>
+            <div class="text-sm font-black text-white">Liquidación 85% Local / 15% App</div>
+          </div>
+          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            Inicio
+          </button>
+        </header>
+
+        <main class="flex-1 p-4 space-y-4 overflow-y-auto">
+          <div class="rounded-3xl bg-[#111827] border border-amber-500/30 p-4 flex items-center justify-between">
+            <div>
+              <div class="text-xs text-slate-400">Ingreso Neto Acumulado (85%)</div>
+              <div class="text-2xl font-black text-amber-400 mt-0.5">${formatMXN(totalLocal)}</div>
+            </div>
+            <span class="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-xs font-bold">100% Tarjeta</span>
+          </div>
+
+          <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Pedidos recibidos (${foodOrders.length})</div>
+
+          <div class="space-y-3">
+            ${foodOrders.map(o => {
+              const localNet = o.foodSubtotal * 0.85;
+              const appCommission = o.foodSubtotal * 0.15;
+              return `
+                <div class="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-black text-amber-400">${o.id} · ${o.storeName}</span>
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${o.status === 'entregado' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}">
+                      ${o.status === 'entregado' ? 'Entregado' : 'Activo'}
+                    </span>
+                  </div>
+
+                  <div class="text-xs font-bold text-white">${o.summary}</div>
+                  <div class="text-[11px] text-slate-400">
+                    Carga: <strong class="text-white">${o.totalPoints} pts</strong> · Unidad asignada: <strong class="text-amber-300">${o.unitAssigned}</strong>
+                  </div>
+
+                  <div class="bg-[#090d16] border border-slate-800 rounded-xl p-3 space-y-1.5 text-xs">
+                    <div class="flex justify-between text-slate-400"><span>Monto total de comida:</span><strong class="text-white">${formatMXN(o.foodSubtotal)}</strong></div>
+                    <div class="flex justify-between text-emerald-400"><span>Neto Restaurante (85%):</span><strong>${formatMXN(localNet)}</strong></div>
+                    <div class="flex justify-between text-slate-400"><span>Comisión plataforma (15%):</span><span>${formatMXN(appCommission)}</span></div>
+                  </div>
+
+                  ${o.status !== 'entregado' ? `
+                    <div class="flex gap-2">
+                      <input id="rest-pin-${o.id}" type="text" maxlength="4" placeholder="PIN 4 dígitos (${o.pin})"
+                        class="flex-1 rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs font-black text-center tracking-widest text-white" />
+                      <button type="button" onclick="validateOrderPin('${o.id}', 'rest-pin-${o.id}', 'restaurant')"
+                        class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black">
+                        Validar PIN
+                      </button>
+                    </div>
+                  ` : `
+                    <div class="text-xs font-bold text-emerald-400">✅ Entrega validada con PIN ${o.pin}</div>
+                  `}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </main>
+      `;
+    }
+
+    // =========================================================================
+    // PANTALLA 5: REPARTIDOR (PASE CUATRIMESTRAL 75/25 + LOTES 4-6 + 87% CHICO)
+    // =========================================================================
+    function renderDriver() {
+      const d = state.driver;
+      const maxBatch = d.quadPassActive ? 6 : 3;
+      const activeRoutes = state.orders.filter(o => o.status === 'en_ruta');
+      const availableOrders = state.orders.filter(o => o.status === 'preparando');
+
+      return `
+        <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
+          <div>
+            <div class="text-[10px] font-extrabold uppercase text-yellow-400">Portal Repartidor JRZ</div>
+            <div class="text-sm font-black text-white">${d.name}</div>
+          </div>
+          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            Inicio
+          </button>
+        </header>
+
+        <main class="flex-1 p-4 space-y-4 overflow-y-auto">
+          <!-- Resumen de Estado y Billetera -->
+          <div class="bg-[#111827] border border-slate-800 rounded-3xl p-4 flex items-center justify-between">
+            <button type="button" onclick="state.driver.online=!state.driver.online; render()"
+              class="px-3.5 py-2 rounded-xl text-xs font-black ${d.online ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'}">
+              ${d.online ? '● Disponible en Ruta' : '○ Desconectado'}
+            </button>
+            <div class="text-right">
+              <div class="text-[10px] text-slate-400">Ganancia acumulada hoy</div>
+              <div class="text-lg font-black text-yellow-400">${formatMXN(d.walletToday)}</div>
+            </div>
+          </div>
+
+          <!-- Pase Cuatrimestral ($400.00 MXN / 4 meses) -->
+          <div class="rounded-3xl p-4 border ${d.quadPassActive ? 'bg-yellow-500/10 border-yellow-400/50' : 'bg-[#111827] border-slate-800'} space-y-3">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <span class="px-2.5 py-0.5 rounded-full bg-yellow-400/20 text-yellow-300 text-[10px] font-extrabold">
+                  Pase Cuatrimestral · $400.00 MXN / 4 meses
+                </span>
+                <div class="text-sm font-black text-white mt-1.5">
+                  ${d.quadPassActive ? 'Pase Activo: 75% en escalones mayores + Lotes de 4 a 6 pedidos' : 'Esquema Estándar: 70% en escalones mayores (máx. 3 pedidos)'}
+                </div>
+                <p class="text-[11px] text-slate-300 mt-1">
+                  Pedidos chicos del 1er escalón mantienen siempre <strong>87% repartidor / 13% app</strong>.
+                </p>
+              </div>
+              <button type="button" onclick="state.driver.quadPassActive=!state.driver.quadPassActive; render()"
+                class="px-3 py-2 rounded-xl text-xs font-black shrink-0 ${d.quadPassActive ? 'bg-slate-800 text-yellow-300 border border-yellow-500/40' : 'bg-yellow-400 text-slate-950'}">
+                ${d.quadPassActive ? 'Desactivar' : 'Activar Pase'}
+              </button>
+            </div>
+
+            <!-- Selector de corredor térmico para lotes agrupados -->
+            <div class="bg-[#090d16] border border-slate-800 rounded-2xl p-3 space-y-2">
+              <div class="text-[11px] font-bold text-slate-300">Criterio de agrupamiento en corredor (4 a 6 pedidos):</div>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" onclick="state.driver.batchFilter='caliente'; render()"
+                  class="py-2 px-2 rounded-xl text-[11px] font-bold border ${d.batchFilter === 'caliente' ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-[#111827] border-slate-800 text-slate-400'}">
+                  🔥 Caliente · Rango corto
+                </button>
+                <button type="button" onclick="state.driver.batchFilter='fria'; render()"
+                  class="py-2 px-2 rounded-xl text-[11px] font-bold border ${d.batchFilter === 'fria' ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300' : 'bg-[#111827] border-slate-800 text-slate-400'}">
+                  ❄️ Fría / Bebidas · Radio extendido
+                </button>
+              </div>
+              <div class="text-[11px] text-slate-400">
+                ${d.batchFilter === 'caliente'
+                  ? 'Comida caliente: agrupa hasta 4–6 entregas únicamente en rango corto (≤ 3.5 km) para conservar temperatura.'
+                  : 'Comida fría y bebidas: permite radio extendido en el mismo corredor sin comprometer calidad.'}
+              </div>
+            </div>
+          </div>
+
+          <!-- Pedidos Activos en Ruta -->
+          ${activeRoutes.length > 0 ? `
+            <div class="space-y-2.5">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">En Ruta Activa (${activeRoutes.length}/${maxBatch})</div>
+              ${activeRoutes.map(o => {
+                const econ = evaluateOrderEconomics(o, true);
+                return `
+                  <div class="bg-[#111827] border border-emerald-500/40 rounded-2xl p-3.5 space-y-2.5">
+                    <div class="flex justify-between items-start gap-2">
+                      <div>
+                        <div class="text-[11px] font-bold text-emerald-400">${o.id} · ${o.totalPoints} pts (${o.unitAssigned})</div>
+                        <div class="text-xs font-black text-white mt-0.5">${o.summary}</div>
+                        <div class="text-[11px] text-slate-400 mt-0.5">${o.address}</div>
+                      </div>
+                      <div class="text-right shrink-0">
+                        <div class="text-[10px] text-slate-400">Tu ganancia (${Math.round(econ.driverShipPct * 100)}%)</div>
+                        <div class="text-sm font-black text-yellow-400">${formatMXN(econ.driverTotal)}</div>
+                      </div>
+                    </div>
+                    <div class="flex gap-2">
+                      <input id="drv-pin-${o.id}" type="text" maxlength="4" placeholder="PIN 4 dígitos (${o.pin})"
+                        class="flex-1 rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs font-black text-center tracking-widest text-white" />
+                      <button type="button" onclick="validateOrderPin('${o.id}', 'drv-pin-${o.id}', 'driver')"
+                        class="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-black">
+                        Entregar
+                      </button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+
+          <!-- Pedidos Disponibles -->
+          <div class="space-y-2.5">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Pedidos Disponibles (${availableOrders.length})</div>
+            ${availableOrders.map(o => {
+              const econ = evaluateOrderEconomics(o, true);
+              return `
+                <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+                  <div class="flex justify-between items-start gap-2">
+                    <div>
+                      <div class="flex flex-wrap gap-1.5 mb-1">
+                        <span class="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 text-[10px] font-bold">⚖️ ${o.totalPoints} pts · ${o.unitAssigned}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[10px] font-bold">${Math.round(econ.driverShipPct * 100)}% envío</span>
+                        ${o.riskBonus > 0 ? '<span class="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 text-[10px] font-bold">+$10 Riesgo</span>' : ''}
+                      </div>
+                      <div class="text-xs font-black text-white">${o.summary}</div>
+                      <div class="text-[11px] text-slate-400 mt-0.5">${o.address}</div>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <div class="text-[10px] text-slate-400">Ganas</div>
+                      <div class="text-sm font-black text-emerald-400">${formatMXN(econ.driverTotal)}</div>
+                    </div>
+                  </div>
+                  <button type="button" onclick="takeDriverOrder('${o.id}')"
+                    class="w-full py-2.5 rounded-xl bg-yellow-400 text-slate-950 text-xs font-black">
+                    Aceptar en ruta (${activeRoutes.length}/${maxBatch})
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </main>
+      `;
+    }
+
+    // =========================================================================
+    // PANTALLA 6: ENVÍOJRZ (PAQUETERÍA Y MANDADOS LOCALES)
+    // =========================================================================
+    function renderEnvio() {
+      const baseRates = { moto: 66, carro: 110, troca: 170 };
+      const dist = Number(state.envio.distanceKm) || 4.5;
+      const extraKm = Math.max(0, dist - 3.0);
+      const extraKmFee = Number((extraKm * 7.50).toFixed(2));
+      const baseFee = Number((baseRates[state.envio.unit] + extraKmFee).toFixed(2));
+      const maniobras = (state.envio.unit === 'troca' && state.envio.maniobras) ? 60 : 0;
+      const risk = state.envio.highRisk ? 10 : 0;
+      const total = baseFee + maniobras + risk;
+
+      const envioList = state.orders.filter(o => o.type === 'envio');
+
+      return `
+        <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
+          <div>
+            <div class="text-[10px] font-extrabold uppercase text-emerald-400">EnvíoJRZ · Ciudad Juárez</div>
+            <div class="text-sm font-black text-white">Paquetería, Mandados y Minifletes</div>
+          </div>
+          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            Inicio
+          </button>
+        </header>
+
+        <main class="flex-1 p-4 space-y-4 overflow-y-auto">
+          <!-- Selector de Unidad -->
+          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-3">
+            <div class="text-xs font-extrabold text-white">Selecciona tipo de unidad</div>
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" onclick="state.envio.unit='moto'; state.envio.maniobras=false; render()"
+                class="p-2.5 rounded-xl border text-left ${state.envio.unit === 'moto' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-[#090d16] border-slate-800 text-slate-400'}">
+                <div class="text-xs font-black">🛵 Moto</div>
+                <div class="text-[11px] font-bold text-emerald-400 mt-1">$66.00 base</div>
+              </button>
+              <button type="button" onclick="state.envio.unit='carro'; state.envio.maniobras=false; render()"
+                class="p-2.5 rounded-xl border text-left ${state.envio.unit === 'carro' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-[#090d16] border-slate-800 text-slate-400'}">
+                <div class="text-xs font-black">🚗 Carro</div>
+                <div class="text-[11px] font-bold text-emerald-400 mt-1">$110.00 base</div>
+              </button>
+              <button type="button" onclick="state.envio.unit='troca'; render()"
+                class="p-2.5 rounded-xl border text-left ${state.envio.unit === 'troca' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-[#090d16] border-slate-800 text-slate-400'}">
+                <div class="text-xs font-black">🛻 Troca</div>
+                <div class="text-[11px] font-bold text-emerald-400 mt-1">$170.00 base</div>
+              </button>
+            </div>
+
+            <!-- Distancia -->
+            <div class="pt-1 space-y-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300 font-bold">Distancia del envío</span>
+                <span class="text-emerald-400 font-black">${dist.toFixed(1)} km</span>
+              </div>
+              <input type="range" min="1.5" max="15.0" step="0.5" value="${dist}"
+                oninput="state.envio.distanceKm=parseFloat(this.value); render()" class="w-full accent-emerald-500" />
+            </div>
+
+            ${state.envio.unit === 'troca' ? `
+              <label class="flex items-center justify-between bg-[#090d16] border border-purple-500/30 rounded-xl p-2.5 cursor-pointer">
+                <div>
+                  <div class="text-xs font-bold text-purple-300">Maniobras de carga/descarga (+$60.00 MXN)</div>
+                  <div class="text-[10px] text-slate-400">100% directo para el conductor</div>
+                </div>
+                <input type="checkbox" ${state.envio.maniobras ? 'checked' : ''} onchange="state.envio.maniobras=this.checked; render()" class="w-4 h-4 accent-purple-500" />
+              </label>
+            ` : ''}
+
+            <label class="flex items-center justify-between bg-[#090d16] border border-slate-800 rounded-xl p-2.5 cursor-pointer">
+              <div>
+                <div class="text-xs font-bold text-rose-300">Zona de Alto Riesgo (+$10.00 MXN)</div>
+                <div class="text-[10px] text-slate-400">Anapra / Aztecas / Nuevo Hipódromo</div>
+              </div>
+              <input type="checkbox" ${state.envio.highRisk ? 'checked' : ''} onchange="state.envio.highRisk=this.checked; render()" class="w-4 h-4 accent-rose-500" />
+            </label>
+          </div>
+
+          <!-- Datos de Ruta y Pago Digital -->
+          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+            <input id="envio-origin" type="text" value="${state.envio.origin}" placeholder="Punto de recolección"
+              class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white" />
+            <input id="envio-dest" type="text" value="${state.envio.destination}" placeholder="Punto de entrega"
+              class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white" />
+            <input id="envio-desc" type="text" value="${state.envio.description}" placeholder="Descripción del paquete"
+              class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white" />
+            <div class="flex items-center justify-between text-[11px] text-emerald-400 font-bold pt-1">
+              <span>💳 Pago Digital (${state.envio.card})</span>
+              <span>PIN de entrega 4 dígitos</span>
+            </div>
+          </div>
+
+          <!-- Total y Confirmación -->
+          <div class="bg-[#111827] border border-emerald-500/40 rounded-2xl p-4 flex items-center justify-between">
+            <div>
+              <div class="text-xs text-slate-400">Total del envío</div>
+              <div class="text-xl font-black text-emerald-400">${formatMXN(total)}</div>
+            </div>
+            <button type="button" onclick="createEnvioOrder()"
+              class="px-4 py-3 rounded-2xl bg-emerald-500 text-slate-950 text-xs font-black shadow-lg">
+              Solicitar Envío
+            </button>
+          </div>
+
+          <!-- Envíos registrados -->
+          ${envioList.length > 0 ? `
+            <div class="space-y-2">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Envíos activos (${envioList.length})</div>
+              ${envioList.map(e => `
+                <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-white truncate">${e.id} · ${e.summary}</div>
+                    <div class="text-[11px] text-slate-400 truncate">${e.address}</div>
+                  </div>
+                  <div class="bg-[#090d16] border border-emerald-500/40 rounded-xl px-2.5 py-1 text-center shrink-0">
+                    <div class="text-[8px] font-bold text-slate-400">PIN</div>
+                    <div class="text-xs font-black text-emerald-400">${e.pin}</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          ` : ''}
+        </main>
+      `;
+    }
+
+    // =========================================================================
+    // PANTALLA 7: PANEL ADMINISTRATIVO / FINANZAS (RECUADRO DE AUDITORÍA POR REGLA)
+    // =========================================================================
+    function renderAdmin() {
+      const selectedOrder = state.orders.find(o => o.id === state.selectedAuditOrderId) || state.orders[0];
+      const auditEcon = selectedOrder ? evaluateOrderEconomics(selectedOrder, false) : null;
+
+      // Totales acumulados de todas las órdenes registradas
+      let totalAppRevenue = 0;
+      let totalRestaurantPaid = 0;
+      let totalDriverPaid = 0;
+      let countSmallTier = 0;
+      let countMajorTier = 0;
+
+      state.orders.forEach(o => {
+        const ec = evaluateOrderEconomics(o, false);
+        totalAppRevenue += ec.appTotal;
+        totalRestaurantPaid += ec.restaurantAmount;
+        totalDriverPaid += ec.driverTotal;
+        if (ec.isSmallFirstTierFood) countSmallTier += 1;
+        else countMajorTier += 1;
+      });
+
+      // Distribución societaria sobre utilidad acumulada de plataforma
+      const fund15 = totalAppRevenue * 0.15;
+      const alexFund10 = totalAppRevenue * 0.10;
+      const turiFund5 = totalAppRevenue * 0.05;
+      const alexFree55 = totalAppRevenue * 0.55;
+      const turiFree30 = totalAppRevenue * 0.30;
+
+      return `
+        <header class="px-4 py-3.5 flex items-center justify-between border-b border-purple-500/30 bg-[#0d1424]">
+          <div>
+            <div class="text-[10px] font-extrabold uppercase text-purple-400">Administración y Finanzas</div>
+            <div class="text-sm font-black text-white">Control Operativo · Ciudad Juárez</div>
+          </div>
+          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-purple-500 text-slate-950 text-xs font-black">
+            Salir
+          </button>
+        </header>
+
+        <main class="flex-1 p-4 space-y-4 overflow-y-auto">
+          <!-- KPIs Acumulados -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="bg-[#111827] border border-purple-500/30 rounded-2xl p-3.5">
+              <div class="text-[10px] font-bold uppercase text-purple-300">Ingreso Plataforma</div>
+              <div class="text-lg font-black text-white mt-1">${formatMXN(totalAppRevenue)}</div>
+              <div class="text-[10px] text-slate-400 mt-0.5">${state.orders.length} operaciones totales</div>
+            </div>
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5">
+              <div class="text-[10px] font-bold uppercase text-emerald-300">Dispersado a Terceros</div>
+              <div class="text-sm font-black text-amber-400 mt-1">Locales: ${formatMXN(totalRestaurantPaid)}</div>
+              <div class="text-sm font-black text-yellow-400">Choferes: ${formatMXN(totalDriverPaid)}</div>
+            </div>
+          </div>
+
+          <!-- RECUADRO ESPECÍFICO DE AUDITORÍA Y DESGLOSE POR REGLA APLICADA -->
+          ${selectedOrder && auditEcon ? `
+            <section class="rounded-3xl bg-gradient-to-b from-purple-950/40 to-[#111827] border-2 border-purple-500/60 p-4 space-y-3 shadow-xl">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <span class="px-2.5 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-200 text-[10px] font-black uppercase">
+                    Auditoría por Regla Aplicada
+                  </span>
+                  <h3 class="text-sm font-black text-white mt-1">Desglose de Operación ${selectedOrder.id}</h3>
+                </div>
+                <select onchange="state.selectedAuditOrderId=this.value; render()"
+                  class="rounded-xl bg-[#090d16] border border-purple-500/40 px-2.5 py-1.5 text-xs font-bold text-purple-200 outline-none">
+                  ${state.orders.map(o => `<option value="${o.id}" ${o.id === selectedOrder.id ? 'selected' : ''}>${o.id}</option>`).join('')}
+                </select>
+              </div>
+
+              <!-- Regla exacta aplicada -->
+              <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-3 space-y-1.5">
+                <div class="text-[10px] font-extrabold uppercase text-slate-400">Regla de tarifa y reparto aplicada</div>
+                <div class="text-xs font-black ${auditEcon.isSmallFirstTierFood ? 'text-emerald-400' : 'text-amber-300'}">
+                  ${auditEcon.ruleApplied}
+                </div>
+                <div class="flex flex-wrap gap-1.5 pt-1">
+                  <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
+                    Carga: ${selectedOrder.totalPoints} pts
+                  </span>
+                  <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
+                    Unidad: ${selectedOrder.unitAssigned}
+                  </span>
+                  <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
+                    Distancia: ${selectedOrder.distanceKm.toFixed(1)} km
+                  </span>
+                  <span class="px-2 py-0.5 rounded-lg ${auditEcon.hasQuadPass ? 'bg-yellow-500/20 text-yellow-300' : 'bg-slate-800 text-slate-400'} text-[10px] font-bold">
+                    Pase Cuatrimestral: ${auditEcon.hasQuadPass ? 'Activo' : 'No activo'}
+                  </span>
+                </div>
+              </div>
+
+              <!-- Desglose exacto en MXN -->
+              <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-3 space-y-2 text-xs">
+                <div class="flex justify-between text-slate-400 pb-1.5 border-b border-slate-800">
+                  <span>Cobrado al cliente (Tarjeta):</span>
+                  <strong class="text-white">${formatMXN(auditEcon.clientPaid)}</strong>
+                </div>
+
+                ${selectedOrder.type === 'food' ? `
+                  <div class="flex justify-between text-amber-300">
+                    <span>Restaurante (85% comida):</span>
+                    <strong>${formatMXN(auditEcon.restaurantAmount)}</strong>
+                  </div>
+                ` : ''}
+
+                <div class="flex justify-between text-yellow-300">
+                  <span>Repartidor (${Math.round(auditEcon.driverShipPct * 100)}% envío + propina/extras):</span>
+                  <strong>${formatMXN(auditEcon.driverTotal)}</strong>
+                </div>
+                <div class="text-[10px] text-slate-400 pl-2">
+                  • Envío (${Math.round(auditEcon.driverShipPct * 100)}% de ${formatMXN(selectedOrder.shippingFee)}): ${formatMXN(auditEcon.driverShippingShare)}
+                  · Propina 100%: ${formatMXN(selectedOrder.tip)}
+                  ${selectedOrder.riskBonus > 0 ? ` · Zona riesgo 100%: ${formatMXN(selectedOrder.riskBonus)}` : ''}
+                  ${selectedOrder.maniobrasFee > 0 ? ` · Maniobras 100%: ${formatMXN(selectedOrder.maniobrasFee)}` : ''}
+                </div>
+
+                <div class="flex justify-between text-purple-300 pt-1.5 border-t border-slate-800 font-black">
+                  <span>Plataforma (${selectedOrder.type === 'food' ? '15% comida + ' : ''}${Math.round(auditEcon.appShipPct * 100)}% envío):</span>
+                  <span>${formatMXN(auditEcon.appTotal)}</span>
+                </div>
+                <div class="text-[10px] text-slate-400 pl-2">
+                  ${selectedOrder.type === 'food' ? `• 15% comida: ${formatMXN(auditEcon.appFoodAmount)} · ` : ''}
+                  • ${Math.round(auditEcon.appShipPct * 100)}% envío: ${formatMXN(auditEcon.appShippingShare)}
+                </div>
+              </div>
+            </section>
+          ` : ''}
+
+          <!-- Clasificación de Cortes por Regla -->
+          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2 text-xs">
+            <div class="font-extrabold text-white">Resumen de Cortes por Regla</div>
+            <div class="flex justify-between text-emerald-300">
+              <span>Pedidos chicos 1er escalón (87% / 13%):</span>
+              <strong>${countSmallTier} pedidos</strong>
+            </div>
+            <div class="flex justify-between text-amber-300">
+              <span>Escalones mayores / distancia (70%/30% o 75%/25%):</span>
+              <strong>${countMajorTier} órdenes</strong>
+            </div>
+          </div>
+
+          <!-- Distribución Societaria -->
+          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2 text-xs">
+            <div class="font-extrabold text-white">Distribución Societaria sobre Ingreso Plataforma</div>
+            <div class="text-[11px] text-slate-400">15% Fondo crecimiento app (10% Alex / 5% Turi) y reparto libre 65% Alex / 35% Turi.</div>
+            <div class="bg-[#090d16] border border-slate-800 rounded-xl p-3 space-y-1.5">
+              <div class="flex justify-between text-emerald-400">
+                <span>Fondo crecimiento app 15% (Alex ${formatMXN(alexFund10)} + Turi ${formatMXN(turiFund5)}):</span>
+                <strong>${formatMXN(fund15)}</strong>
+              </div>
+              <div class="flex justify-between text-yellow-300">
+                <span>Utilidad libre Alex (55%):</span>
+                <strong>${formatMXN(alexFree55)}</strong>
+              </div>
+              <div class="flex justify-between text-amber-300">
+                <span>Utilidad libre Turi (30%):</span>
+                <strong>${formatMXN(turiFree30)}</strong>
+              </div>
+            </div>
+          </div>
+        </main>
+      `;
+    }
+
+    // =========================================================================
+    // MOTOR DE RENDERIZADO
+    // =========================================================================
+    function render() {
+      const app = document.getElementById('app');
+      if (!app) return;
+
+      if (state.view === 'home') app.innerHTML = renderHome();
+      else if (state.view === 'login') app.innerHTML = renderLogin();
+      else if (state.view === 'food') app.innerHTML = renderFood();
+      else if (state.view === 'restaurant') app.innerHTML = renderRestaurant();
+      else if (state.view === 'driver') app.innerHTML = renderDriver();
+      else if (state.view === 'envio') app.innerHTML = renderEnvio();
+      else if (state.view === 'admin') app.innerHTML = renderAdmin();
+    }
+
+    window.onload = function () {
+      render();
+    };
+  </script>
+</body>
+</html>
