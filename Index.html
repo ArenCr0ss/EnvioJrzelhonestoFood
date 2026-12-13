@@ -269,6 +269,8 @@
           pin: '4829',
           status: 'preparando',
           readyForPickup: false,
+          tripStarted: false,
+          tripStartedAt: '',
           driverArriving: false,
           driverArrivingAt: '',
           quadPassAtOrder: true,
@@ -430,26 +432,52 @@
     });
 
     // =========================================================================
-    // NOTIFICACIONES DE BARRA / PUSH, MAPA DIRECTO Y RESPALDO LOCAL SIN CONEXIÓN
+    // NOTIFICACIONES DE BARRA / SONIDO Y APERTURA DIRECTA A GOOGLE MAPS REAL
     // =========================================================================
+    function playNotificationChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.18, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.36);
+        if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+      } catch (_) {}
+    }
+
     async function requestPushPermission() {
       if (!('Notification' in window)) return false;
       if (Notification.permission === 'granted') return true;
       if (Notification.permission !== 'denied') {
-        const res = await Notification.requestPermission();
-        return res === 'granted';
+        try {
+          const res = await Notification.requestPermission();
+          return res === 'granted';
+        } catch (_) {
+          return false;
+        }
       }
       return false;
     }
 
     async function sendSystemBarNotification(title, body) {
       notify(`${title}: ${body}`, 'emerald');
+      playNotificationChime();
       try {
         const ok = await requestPushPermission();
         if (ok) {
           new Notification(title, {
             body,
-            tag: 'enviojrz-' + Date.now()
+            tag: 'enviojrz-' + Date.now(),
+            renotify: true
           });
         }
       } catch (e) {
@@ -457,13 +485,27 @@
       }
     }
 
-    function openDestinationInMaps(address) {
+    function openRealGoogleMaps(address) {
       if (!address) return;
-      const query = address.toLowerCase().includes('juárez') || address.toLowerCase().includes('juarez')
-        ? address
-        : `${address}, Ciudad Juárez, Chih.`;
-      const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(query)}&travelmode=driving`;
-      window.open(url, '_blank', 'noopener,noreferrer');
+      const cleanAddr = address.includes('→') ? address.split('→').pop().replace(/\(.*?\)/g, '').trim() : address.trim();
+      const query = cleanAddr.toLowerCase().includes('juárez') || cleanAddr.toLowerCase().includes('juarez')
+        ? cleanAddr
+        : `${cleanAddr}, Ciudad Juárez, Chih.`;
+      const encoded = encodeURIComponent(query);
+      const isAndroid = /Android/i.test(navigator.userAgent || '');
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(query).catch(() => {});
+      }
+
+      if (isAndroid) {
+        // Intent directo a la app nativa de Google Maps (com.google.android.apps.maps), evitando Maps Go y bucles web
+        const androidMapsIntent = `intent://maps.google.com/maps?daddr=${encoded}&directionsmode=driving#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent('geo:0,0?q=' + encoded)};end`;
+        window.location.href = androidMapsIntent;
+        return;
+      }
+
+      window.open(`https://www.google.com/maps/dir/?api=1&destination=${encoded}&travelmode=driving`, '_blank', 'noopener,noreferrer');
     }
 
     function saveLocalBackupOrders() {
@@ -889,6 +931,8 @@
         pin,
         status: 'preparando',
         readyForPickup: false,
+        tripStarted: false,
+        tripStartedAt: '',
         driverArriving: false,
         driverArrivingAt: '',
         quadPassAtOrder: state.driver.quadPassActive,
@@ -916,6 +960,57 @@
         `${order.storeName} (${order.id}) · Ganas ${formatMXN(econ.driverTotal)} · ${order.unitAssigned}`
       );
       render();
+    }
+
+    function takeDriverOrder(orderId) {
+      const order = state.orders.find(o => o.id === orderId);
+      if (!order) return;
+      const activeCount = state.orders.filter(o => o.status === 'en_ruta').length;
+      const maxOrders = state.driver.quadPassActive ? 6 : 3;
+
+      if (activeCount >= maxOrders) {
+        notify(
+          state.driver.quadPassActive
+            ? 'Has alcanzado el máximo de 6 pedidos agrupados en este corredor'
+            : 'Activa el Pase Cuatrimestral para llevar de 4 a 6 pedidos en ruta',
+          'amber'
+        );
+        return;
+      }
+
+      if (order.type === 'food' && order.thermal === 'caliente' && order.distanceKm > 3.5 && activeCount >= 2) {
+        notify('Comida caliente agrupada requiere rango corto (≤ 3.5 km)', 'red');
+        return;
+      }
+
+      // Acepta dentro de la app sin saltar afuera; revisa qué lleva y a dónde va antes de picar "Comenzar viaje"
+      order.status = 'en_ruta';
+      order.tripStarted = false;
+      order.quadPassAtOrder = state.driver.quadPassActive;
+      syncOrderToCloud(order);
+      notify(`Pedido ${order.id} aceptado · Revisa la carga y presiona "Comenzar viaje" al recibir el paquete`, 'emerald');
+      render();
+    }
+
+    function startDriverTrip(orderId) {
+      const order = state.orders.find(o => o.id === orderId);
+      if (!order) return;
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      order.tripStarted = true;
+      order.tripStartedAt = now;
+      if (!Array.isArray(order.messages)) order.messages = [];
+      order.messages.push({
+        sender: 'Repartidor',
+        text: `🛵 Ya recibí tu pedido/paquete y comencé el viaje hacia tu dirección (${now}).`,
+        time: now
+      });
+      syncOrderToCloud(order);
+      sendSystemBarNotification(
+        'EnvíoJRZ · ¡Tu pedido ya va en camino!',
+        `El repartidor recogió ${order.id} y comenzó el viaje a tu ubicación.`
+      );
+      render();
+      openRealGoogleMaps(order.address);
     }
 
     function markDriverArriving(orderId) {
@@ -970,35 +1065,6 @@
       render();
     }
 
-    function takeDriverOrder(orderId) {
-      const order = state.orders.find(o => o.id === orderId);
-      if (!order) return;
-      const activeCount = state.orders.filter(o => o.status === 'en_ruta').length;
-      const maxOrders = state.driver.quadPassActive ? 6 : 3;
-
-      if (activeCount >= maxOrders) {
-        notify(
-          state.driver.quadPassActive
-            ? 'Has alcanzado el máximo de 6 pedidos agrupados en este corredor'
-            : 'Activa el Pase Cuatrimestral para llevar de 4 a 6 pedidos en ruta',
-          'amber'
-        );
-        return;
-      }
-
-      if (order.type === 'food' && order.thermal === 'caliente' && order.distanceKm > 3.5 && activeCount >= 2) {
-        notify('Comida caliente agrupada requiere rango corto (≤ 3.5 km)', 'red');
-        return;
-      }
-
-      order.status = 'en_ruta';
-      order.quadPassAtOrder = state.driver.quadPassActive;
-      syncOrderToCloud(order);
-      notify(`Pedido ${order.id} aceptado · Abriendo ruta en el mapa...`, 'emerald');
-      openDestinationInMaps(order.address);
-      render();
-    }
-
     function createEnvioOrder() {
       const calc = computeEnvioTotals();
       const origin = document.getElementById('envio-origin')?.value.trim() || state.envio.origin;
@@ -1031,6 +1097,8 @@
         pin,
         status: 'preparando',
         readyForPickup: true,
+        tripStarted: false,
+        tripStartedAt: '',
         driverArriving: false,
         driverArrivingAt: '',
         quadPassAtOrder: state.driver.quadPassActive,
@@ -1368,12 +1436,20 @@
                   <div class="text-[11px] text-slate-200 mt-0.5">Ten a la mano tu PIN de 4 dígitos para recibir tu pedido.</div>
                 </div>
               </div>
+            ` : order.tripStarted && order.status === 'en_ruta' ? `
+              <div class="rounded-2xl bg-sky-500/20 border-2 border-sky-400 p-3 flex items-center gap-3">
+                <span class="text-xl">🛵</span>
+                <div>
+                  <div class="text-xs font-black text-sky-300 uppercase">¡Viaje iniciado! Tu pedido ya va en camino (${order.tripStartedAt})</div>
+                  <div class="text-[11px] text-slate-200 mt-0.5">El repartidor ya recogió tu pedido y se dirige a tu domicilio.</div>
+                </div>
+              </div>
             ` : ''}
 
             ${order.readyForPickup && order.status === 'preparando' ? `
               <div class="rounded-2xl bg-amber-500/20 border border-amber-400/60 p-3 flex items-center gap-2.5">
                 <span class="text-lg">🔔</span>
-                <div class="text-xs font-bold text-amber-200">¡Tu pedido ya está listo para entrega en ${order.storeName}!</div>
+                <div class="text-xs font-bold text-amber-200">¡Tu pedido ya está listo para recolección en ${order.storeName}!</div>
               </div>
             ` : ''}
 
@@ -1394,7 +1470,15 @@
                 <div>
                   <div class="text-xs text-slate-400">${order.storeName}</div>
                   <div class="text-sm font-black text-white">
-                    ${order.status === 'entregado' ? 'Pedido Entregado' : order.status === 'en_ruta' ? 'Repartidor en camino' : order.readyForPickup ? 'Listo para entrega' : 'Preparando tu orden'}
+                    ${order.status === 'entregado'
+                      ? 'Pedido Entregado'
+                      : order.tripStarted
+                        ? 'En camino a tu dirección'
+                        : order.status === 'en_ruta'
+                          ? 'Repartidor asignado (recolectando)'
+                          : order.readyForPickup
+                            ? 'Listo en restaurante'
+                            : 'Preparando tu orden'}
                   </div>
                 </div>
                 <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
@@ -1408,8 +1492,8 @@
                   <div class="text-[10px] font-bold text-amber-300">1. Cocina</div>
                 </div>
                 <div class="space-y-1">
-                  <div class="h-1.5 rounded-full ${order.status !== 'preparando' ? 'bg-amber-500' : 'bg-slate-800'}"></div>
-                  <div class="text-[10px] font-bold ${order.status !== 'preparando' ? 'text-amber-300' : 'text-slate-500'}">2. En ruta</div>
+                  <div class="h-1.5 rounded-full ${order.tripStarted || order.status === 'entregado' ? 'bg-amber-500' : 'bg-slate-800'}"></div>
+                  <div class="text-[10px] font-bold ${order.tripStarted || order.status === 'entregado' ? 'text-amber-300' : 'text-slate-500'}">2. En viaje</div>
                 </div>
                 <div class="space-y-1">
                   <div class="h-1.5 rounded-full ${order.status === 'entregado' ? 'bg-emerald-500' : 'bg-slate-800'}"></div>
@@ -1738,7 +1822,7 @@
               class="w-full text-left rounded-2xl bg-emerald-500/15 border border-emerald-500/40 p-3 flex items-center justify-between">
               <div>
                 <div class="text-[10px] font-black uppercase text-emerald-400">
-                  Pedido en curso · PIN ${activeFoodOrder.pin} ${activeFoodOrder.driverArriving ? '· ¡Por llegar!' : activeFoodOrder.readyForPickup ? '· ¡Listo!' : ''}
+                  Pedido en curso · PIN ${activeFoodOrder.pin} ${activeFoodOrder.driverArriving ? '· ¡Por llegar!' : activeFoodOrder.tripStarted ? '· ¡En viaje!' : activeFoodOrder.readyForPickup ? '· ¡Listo!' : ''}
                 </div>
                 <div class="text-xs font-bold text-white mt-0.5">${activeFoodOrder.storeName}</div>
               </div>
@@ -1886,7 +1970,7 @@
     }
 
     // =========================================================================
-    // PANTALLA 5: REPARTIDOR
+    // PANTALLA 5: REPARTIDOR (ACEPTAR DENTRO DE APP + BOTÓN "COMENZAR VIAJE")
     // =========================================================================
     function renderDriver() {
       const d = state.driver;
@@ -1927,9 +2011,9 @@
                 <div class="text-[10px] font-extrabold uppercase text-sky-400">Radar Ciudad Juárez · Restaurantes</div>
                 <div class="text-xs font-black text-white">Zonas activas mientras esperas viaje</div>
               </div>
-              <button type="button" onclick="openDestinationInMaps('${selectedRadarStore.name}, ${selectedRadarStore.corridor}')"
+              <button type="button" onclick="openRealGoogleMaps('${selectedRadarStore.name}, ${selectedRadarStore.corridor}')"
                 class="px-2.5 py-1 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-black">
-                Ver en Google Maps
+                Abrir Google Maps
               </button>
             </div>
 
@@ -2011,7 +2095,7 @@
 
           ${activeRoutes.length > 0 ? `
             <div class="space-y-2.5">
-              <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">En Ruta Activa (${activeRoutes.length}/${maxBatch})</div>
+              <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">Pedidos Aceptados (${activeRoutes.length}/${maxBatch})</div>
               ${activeRoutes.map(o => {
                 const econ = evaluateOrderEconomics(o, true);
                 const messages = Array.isArray(o.messages) ? o.messages : [];
@@ -2020,8 +2104,9 @@
                     <div class="flex justify-between items-start gap-2">
                       <div>
                         <div class="text-[11px] font-bold text-emerald-400">${o.id} · ${o.totalPoints} pts (${o.unitAssigned})</div>
-                        <div class="text-xs font-black text-white mt-0.5">${o.summary}</div>
-                        <div class="text-[11px] text-slate-300 mt-0.5">📍 ${o.address}</div>
+                        <div class="text-xs font-black text-white mt-0.5">📦 Llevas: ${o.summary}</div>
+                        <div class="text-[11px] text-slate-300 mt-0.5">📍 Destino: ${o.address}</div>
+                        <div class="text-[10px] text-slate-400 mt-0.5">Origen: ${o.storeName} · ${o.distanceKm.toFixed(1)} km</div>
                       </div>
                       <div class="text-right shrink-0">
                         <div class="text-[10px] text-slate-400">Tu ganancia (${Math.round(econ.driverShipPct * 100)}%)</div>
@@ -2029,16 +2114,28 @@
                       </div>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-2">
-                      <button type="button" onclick="openDestinationInMaps('${o.address.replace(/'/g, "\\'")}')"
-                        class="py-2 px-2 rounded-xl bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[11px] font-black flex items-center justify-center gap-1">
-                        🗺️ Abrir Mapa
-                      </button>
-                      <button type="button" onclick="markDriverArriving('${o.id}')"
-                        class="py-2 px-2 rounded-xl ${o.driverArriving ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-300' : 'bg-amber-500 text-slate-950'} text-[11px] font-black flex items-center justify-center gap-1">
-                        ${o.driverArriving ? `✓ Avisado (${o.driverArrivingAt})` : '📍 Estoy a punto de llegar'}
-                      </button>
-                    </div>
+                    ${!o.tripStarted ? `
+                      <div class="rounded-xl bg-sky-500/10 border border-sky-500/35 p-2.5 space-y-2">
+                        <div class="text-[11px] text-sky-200 font-semibold">
+                          Cuando recibas el pedido/paquete en mano, presiona <strong>Comenzar viaje</strong> para avisar al cliente y abrir Google Maps:
+                        </div>
+                        <button type="button" onclick="startDriverTrip('${o.id}')"
+                          class="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-sky-400 to-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 shadow-lg">
+                          🚀 Comenzar viaje (Avisar y abrir Google Maps)
+                        </button>
+                      </div>
+                    ` : `
+                      <div class="grid grid-cols-2 gap-2">
+                        <button type="button" onclick="openRealGoogleMaps('${o.address.replace(/'/g, "\\'")}')"
+                          class="py-2 px-2 rounded-xl bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[11px] font-black flex items-center justify-center gap-1">
+                          🗺️ Google Maps
+                        </button>
+                        <button type="button" onclick="markDriverArriving('${o.id}')"
+                          class="py-2 px-2 rounded-xl ${o.driverArriving ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-300' : 'bg-amber-500 text-slate-950'} text-[11px] font-black flex items-center justify-center gap-1">
+                          ${o.driverArriving ? `✓ Avisado (${o.driverArrivingAt})` : '📍 Estoy a punto de llegar'}
+                        </button>
+                      </div>
+                    `}
 
                     <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 space-y-2">
                       <div class="text-[10px] font-bold text-slate-400 uppercase">💬 Mensajes con el usuario</div>
@@ -2101,7 +2198,7 @@
                   </div>
                   <button type="button" onclick="takeDriverOrder('${o.id}')"
                     class="w-full py-2.5 rounded-xl bg-yellow-400 text-slate-950 text-xs font-black">
-                    Aceptar en ruta y abrir mapa (${activeRoutes.length}/${maxBatch})
+                    Aceptar pedido (${activeRoutes.length}/${maxBatch})
                   </button>
                 </div>
               `;
@@ -2219,7 +2316,9 @@
               ${envioList.map(e => `
                 <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-2">
                   <div class="min-w-0">
-                    <div class="text-xs font-bold text-white truncate">${e.id} · ${e.summary}</div>
+                    <div class="text-xs font-bold text-white truncate">
+                      ${e.id} · ${e.summary} ${e.tripStarted ? '· 🚀 En viaje' : ''}
+                    </div>
                     <div class="text-[11px] text-slate-400 truncate">${e.address}</div>
                   </div>
                   <div class="bg-[#090d16] border border-emerald-500/40 rounded-xl px-2.5 py-1 text-center shrink-0">
@@ -2302,7 +2401,6 @@
 
         <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar">
           ${state.adminTab === 'resumen' ? `
-            <!-- Barra Principal Grande Arriba: Total General de Todo Completo -->
             <div class="rounded-3xl bg-gradient-to-br from-purple-600/30 via-indigo-900/30 to-[#111827] border-2 border-purple-400/60 p-4 shadow-xl">
               <div class="text-[10px] font-extrabold uppercase tracking-wider text-purple-200">
                 Total General Cobrado (Caja Completa)
@@ -2313,7 +2411,6 @@
               </div>
             </div>
 
-            <!-- 4 Subdivisiones: Plataforma, Locales, Choferes y Suscripciones -->
             <div class="grid grid-cols-2 gap-2.5">
               <div class="bg-[#111827] border border-purple-500/35 rounded-2xl p-3">
                 <div class="text-[10px] font-bold uppercase text-purple-300">Ingreso Plataforma</div>
@@ -2340,7 +2437,6 @@
               </div>
             </div>
 
-            <!-- Barrita Específica para Estimación de ISR (0.5% al 4.0%, incluye 3.5%) -->
             <div class="bg-[#111827] border border-purple-500/40 rounded-2xl p-3.5 space-y-2.5 text-xs">
               <div class="flex items-center justify-between">
                 <div>
@@ -2378,7 +2474,6 @@
               </div>
             </div>
 
-            <!-- Origen de lo que le toca a la Aplicación ("De dónde salió lo de la plataforma") -->
             <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2 text-xs">
               <div class="font-extrabold text-white">Origen del Ingreso de la Aplicación</div>
               <div class="text-[10px] text-slate-400">Desglose de cuánto entró a la app desde cada rubro:</div>
@@ -2402,7 +2497,6 @@
               </div>
             </div>
 
-            <!-- Reparto Societario sobre Ingreso Plataforma (post-ISR estimado) -->
             <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2 text-xs">
               <div class="font-extrabold text-white">Distribución Societaria (Post-ISR Estimado)</div>
               <div class="text-[10px] text-slate-400">15% Fondo crecimiento app (10% Pancho / 5% Turi) y reparto libre 65% Pancho / 35% Turi.</div>
@@ -2422,7 +2516,6 @@
               </div>
             </div>
           ` : `
-            <!-- Pestaña 2: Auditoría por Orden -->
             ${selectedOrder && auditEcon ? `
               <section class="rounded-3xl bg-gradient-to-b from-purple-950/40 to-[#111827] border-2 border-purple-500/60 p-3.5 space-y-2.5 shadow-xl">
                 <div class="flex items-center justify-between gap-2">
@@ -2606,6 +2699,9 @@
           }
           if (prev && !prev.readyForPickup && ro.readyForPickup) {
             sendSystemBarNotification('EnvíoJRZ / El Honesto · ¡Pedido aceptado y listo!', `${ro.storeName} (${ro.id}) listo para entrega.`);
+          }
+          if (prev && !prev.tripStarted && ro.tripStarted) {
+            sendSystemBarNotification('EnvíoJRZ · ¡Tu pedido ya va en camino!', `El repartidor recogió ${ro.id} y comenzó el viaje.`);
           }
           if (prev && !prev.driverArriving && ro.driverArriving) {
             sendSystemBarNotification('EnvíoJRZ · ¡Estoy a punto de llegar!', `Tu repartidor ya va llegando con ${ro.id}.`);
