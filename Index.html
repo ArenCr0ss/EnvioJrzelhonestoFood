@@ -234,7 +234,8 @@
         quadPassFee: 400.00,
         batchFilter: 'caliente',
         walletToday: 584.60,
-        radarStoreId: 'st1'
+        radarStoreId: 'st1',
+        miniTripExpanded: true
       },
 
       // EnvíoJRZ (distancia calculada automáticamente desde origen a destino)
@@ -432,7 +433,7 @@
     });
 
     // =========================================================================
-    // NOTIFICACIONES DE BARRA / SONIDO Y APERTURA DIRECTA A GOOGLE MAPS
+    // NOTIFICACIONES DE BARRA / SONIDO Y COPIA DE DIRECCIÓN SIN ABRIR MAPA
     // =========================================================================
     function playNotificationChime() {
       try {
@@ -485,28 +486,23 @@
       }
     }
 
-    function openRealGoogleMaps(address) {
-      if (!address) return;
+    function extractCleanAddress(address) {
+      if (!address) return '';
       const cleanAddr = address.includes('→')
         ? address.split('→').pop().replace(/\(.*?\)/g, '').trim()
         : address.trim();
-      const query = cleanAddr.toLowerCase().includes('juárez') || cleanAddr.toLowerCase().includes('juarez')
+      return cleanAddr.toLowerCase().includes('juárez') || cleanAddr.toLowerCase().includes('juarez')
         ? cleanAddr
         : `${cleanAddr}, Ciudad Juárez, Chih.`;
-      const mapsWebUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+    }
 
+    function copyAddressForMap(address) {
+      const query = extractCleanAddress(address);
+      if (!query) return;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(query).catch(() => {});
       }
-
-      try {
-        const win = window.open(mapsWebUrl, '_blank', 'noopener,noreferrer');
-        if (!win) {
-          window.location.href = mapsWebUrl;
-        }
-      } catch (_) {
-        window.location.href = mapsWebUrl;
-      }
+      notify(`Dirección lista para pegar en tu mapa: ${query}`, 'emerald');
     }
 
     function saveLocalBackupOrders() {
@@ -984,12 +980,12 @@
         return;
       }
 
-      // Acepta dentro de la app sin saltar afuera; revisa qué lleva y a dónde va antes de picar "Comenzar viaje"
       order.status = 'en_ruta';
       order.tripStarted = false;
       order.quadPassAtOrder = state.driver.quadPassActive;
+      state.driver.miniTripExpanded = true;
       syncOrderToCloud(order);
-      notify(`Pedido ${order.id} aceptado · Revisa la carga y presiona "Comenzar viaje" al recibir el paquete`, 'emerald');
+      notify(`Pedido ${order.id} aceptado · Revisa la barra superior o presiona "Comenzar viaje"`, 'emerald');
       render();
     }
 
@@ -997,6 +993,7 @@
       const order = state.orders.find(o => o.id === orderId);
       if (!order) return;
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const cleanAddr = extractCleanAddress(order.address);
       order.tripStarted = true;
       order.tripStartedAt = now;
       if (!Array.isArray(order.messages)) order.messages = [];
@@ -1005,13 +1002,15 @@
         text: `🛵 Ya recibí tu pedido/paquete y comencé el viaje hacia tu dirección (${now}).`,
         time: now
       });
+      if (navigator.clipboard && navigator.clipboard.writeText && cleanAddr) {
+        navigator.clipboard.writeText(cleanAddr).catch(() => {});
+      }
       syncOrderToCloud(order);
       sendSystemBarNotification(
         'EnvíoJRZ · ¡Tu pedido ya va en camino!',
-        `El repartidor recogió ${order.id} y comenzó el viaje a tu ubicación.`
+        `Viaje iniciado · Dirección copiada para tu mapa: ${cleanAddr}`
       );
       render();
-      openRealGoogleMaps(order.address);
     }
 
     function markDriverArriving(orderId) {
@@ -1023,12 +1022,12 @@
       if (!Array.isArray(order.messages)) order.messages = [];
       order.messages.push({
         sender: 'Repartidor',
-        text: `📍 Estoy a punto de llegar a tu ubicación (${now}).`,
+        text: `📍 Ya mero llego a tu ubicación (${now}).`,
         time: now
       });
       syncOrderToCloud(order);
       sendSystemBarNotification(
-        'EnvíoJRZ · ¡Estoy a punto de llegar!',
+        'EnvíoJRZ · ¡Ya mero llega tu repartidor!',
         `Tu repartidor ya va llegando con ${order.id}. Ten listo tu PIN ${order.pin}.`
       );
       render();
@@ -1433,7 +1432,7 @@
               <div class="rounded-2xl bg-emerald-500/20 border-2 border-emerald-400 p-3 flex items-center gap-3">
                 <span class="text-xl">🛵</span>
                 <div>
-                  <div class="text-xs font-black text-emerald-300 uppercase">¡Tu repartidor está a punto de llegar! (${order.driverArrivingAt})</div>
+                  <div class="text-xs font-black text-emerald-300 uppercase">¡Ya mero llega tu repartidor! (${order.driverArrivingAt})</div>
                   <div class="text-[11px] text-slate-200 mt-0.5">Ten a la mano tu PIN de 4 dígitos para recibir tu pedido.</div>
                 </div>
               </div>
@@ -1823,7 +1822,7 @@
               class="w-full text-left rounded-2xl bg-emerald-500/15 border border-emerald-500/40 p-3 flex items-center justify-between">
               <div>
                 <div class="text-[10px] font-black uppercase text-emerald-400">
-                  Pedido en curso · PIN ${activeFoodOrder.pin} ${activeFoodOrder.driverArriving ? '· ¡Por llegar!' : activeFoodOrder.tripStarted ? '· ¡En viaje!' : activeFoodOrder.readyForPickup ? '· ¡Listo!' : ''}
+                  Pedido en curso · PIN ${activeFoodOrder.pin} ${activeFoodOrder.driverArriving ? '· ¡Ya mero llega!' : activeFoodOrder.tripStarted ? '· ¡En viaje!' : activeFoodOrder.readyForPickup ? '· ¡Listo!' : ''}
                 </div>
                 <div class="text-xs font-bold text-white mt-0.5">${activeFoodOrder.storeName}</div>
               </div>
@@ -1971,8 +1970,73 @@
     }
 
     // =========================================================================
-    // PANTALLA 5: REPARTIDOR (ACEPTAR DENTRO DE APP + BOTÓN "COMENZAR VIAJE")
+    // PANTALLA 5: REPARTIDOR (BARRA FLOTANTE ARRIBA SOLO AL ACEPTAR VIAJE)
     // =========================================================================
+    function renderDriverFloatingTripBox(activeRoutes) {
+      if (!activeRoutes || activeRoutes.length === 0) return '';
+      const lead = activeRoutes[0];
+      const cleanAddr = extractCleanAddress(lead.address);
+      const expanded = state.driver.miniTripExpanded !== false;
+
+      return `
+        <div class="rounded-2xl bg-gradient-to-br from-slate-900 via-[#0e1729] to-emerald-950/60 border-2 border-emerald-400/70 p-2.5 shadow-xl space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="px-2 py-0.5 rounded-lg bg-emerald-400 text-slate-950 text-[10px] font-black shrink-0">
+                PIN ${lead.pin}
+              </span>
+              <span class="text-[11px] font-black text-white truncate">
+                ${lead.id} · ${lead.tripStarted ? 'En camino' : 'Aceptado'}
+              </span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-[10px] font-bold text-emerald-300">${activeRoutes.length} activo${activeRoutes.length > 1 ? 's' : ''}</span>
+              <button type="button" onclick="state.driver.miniTripExpanded=!state.driver.miniTripExpanded; render()"
+                class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
+                ${expanded ? 'Ocultar' : 'Abrir'}
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-[#070b14] border border-slate-800 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[9px] font-bold uppercase text-sky-300">📍 A dónde vas (copia y pega en tu mapa)</div>
+              <div class="text-[11px] font-bold text-white truncate">${cleanAddr}</div>
+            </div>
+            <button type="button" onclick="copyAddressForMap('${lead.address.replace(/'/g, "\\'")}')"
+              class="px-2 py-1 rounded-lg bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[10px] font-black shrink-0">
+              Copiar dir.
+            </button>
+          </div>
+
+          ${expanded ? `
+            <div class="grid grid-cols-2 gap-1.5">
+              ${!lead.tripStarted ? `
+                <button type="button" onclick="startDriverTrip('${lead.id}')"
+                  class="col-span-2 py-2 px-2.5 rounded-xl bg-gradient-to-r from-sky-400 to-emerald-400 text-slate-950 text-[11px] font-black">
+                  🚀 Comenzar viaje (Avisar y copiar dirección)
+                </button>
+              ` : `
+                <button type="button" onclick="markDriverArriving('${lead.id}')"
+                  class="col-span-2 py-2 px-2.5 rounded-xl ${lead.driverArriving ? 'bg-emerald-500/25 border border-emerald-400/60 text-emerald-200' : 'bg-amber-400 text-slate-950'} text-[11px] font-black">
+                  ${lead.driverArriving ? `✓ Avisado: ya mero llega (${lead.driverArrivingAt})` : '📍 Ya mero llego (Avisar al cliente)'}
+                </button>
+              `}
+            </div>
+
+            <div class="flex gap-1.5">
+              <input id="float-pin-${lead.id}" type="text" maxlength="4" placeholder="PIN (${lead.pin})"
+                class="flex-1 rounded-xl bg-[#070b14] border border-slate-700 px-2.5 py-1.5 text-xs font-black text-center tracking-widest text-white" />
+              <button type="button" onclick="validateOrderPin('${lead.id}', 'float-pin-${lead.id}', 'driver')"
+                class="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-[11px] font-black shrink-0">
+                Entregado
+              </button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
     function renderDriver() {
       const d = state.driver;
       const maxBatch = d.quadPassActive ? 6 : 3;
@@ -1995,6 +2059,8 @@
         </header>
 
         <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar">
+          ${renderDriverFloatingTripBox(activeRoutes)}
+
           <div class="bg-[#111827] border border-slate-800 rounded-3xl p-3.5 flex items-center justify-between">
             <button type="button" onclick="state.driver.online=!state.driver.online; requestPushPermission(); render()"
               class="px-3 py-2 rounded-xl text-xs font-black ${d.online ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'}">
@@ -2012,9 +2078,9 @@
                 <div class="text-[10px] font-extrabold uppercase text-sky-400">Radar Ciudad Juárez · Restaurantes</div>
                 <div class="text-xs font-black text-white">Zonas activas mientras esperas viaje</div>
               </div>
-              <button type="button" onclick="openRealGoogleMaps('${selectedRadarStore.name}, ${selectedRadarStore.corridor}')"
+              <button type="button" onclick="copyAddressForMap('${selectedRadarStore.name}, ${selectedRadarStore.corridor}')"
                 class="px-2.5 py-1 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-black">
-                Abrir Google Maps
+                Copiar zona
               </button>
             </div>
 
@@ -2099,14 +2165,15 @@
               <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">Pedidos Aceptados (${activeRoutes.length}/${maxBatch})</div>
               ${activeRoutes.map(o => {
                 const econ = evaluateOrderEconomics(o, true);
+                const cleanAddr = extractCleanAddress(o.address);
                 const messages = Array.isArray(o.messages) ? o.messages : [];
                 return `
                   <div class="bg-[#111827] border border-emerald-500/40 rounded-2xl p-3.5 space-y-2.5">
                     <div class="flex justify-between items-start gap-2">
-                      <div>
-                        <div class="text-[11px] font-bold text-emerald-400">${o.id} · ${o.totalPoints} pts (${o.unitAssigned})</div>
+                      <div class="min-w-0">
+                        <div class="text-[11px] font-bold text-emerald-400">${o.id} · PIN ${o.pin} · ${o.totalPoints} pts (${o.unitAssigned})</div>
                         <div class="text-xs font-black text-white mt-0.5">📦 Llevas: ${o.summary}</div>
-                        <div class="text-[11px] text-slate-300 mt-0.5">📍 Destino: ${o.address}</div>
+                        <div class="text-[11px] text-slate-300 mt-0.5">📍 Destino: ${cleanAddr}</div>
                         <div class="text-[10px] text-slate-400 mt-0.5">Origen: ${o.storeName} · ${o.distanceKm.toFixed(1)} km</div>
                       </div>
                       <div class="text-right shrink-0">
@@ -2118,22 +2185,22 @@
                     ${!o.tripStarted ? `
                       <div class="rounded-xl bg-sky-500/10 border border-sky-500/35 p-2.5 space-y-2">
                         <div class="text-[11px] text-sky-200 font-semibold">
-                          Cuando recibas el pedido/paquete en mano, presiona <strong>Comenzar viaje</strong> para avisar al cliente y abrir Google Maps:
+                          Al recibir el pedido o paquete, presiona <strong>Comenzar viaje</strong> para avisar al cliente y copiar la dirección a tu mapa:
                         </div>
                         <button type="button" onclick="startDriverTrip('${o.id}')"
                           class="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-sky-400 to-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 shadow-lg">
-                          🚀 Comenzar viaje (Avisar y abrir Google Maps)
+                          🚀 Comenzar viaje
                         </button>
                       </div>
                     ` : `
                       <div class="grid grid-cols-2 gap-2">
-                        <button type="button" onclick="openRealGoogleMaps('${o.address.replace(/'/g, "\\'")}')"
+                        <button type="button" onclick="copyAddressForMap('${o.address.replace(/'/g, "\\'")}')"
                           class="py-2 px-2 rounded-xl bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[11px] font-black flex items-center justify-center gap-1">
-                          🗺️ Google Maps
+                          📋 Copiar dirección
                         </button>
                         <button type="button" onclick="markDriverArriving('${o.id}')"
                           class="py-2 px-2 rounded-xl ${o.driverArriving ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-300' : 'bg-amber-500 text-slate-950'} text-[11px] font-black flex items-center justify-center gap-1">
-                          ${o.driverArriving ? `✓ Avisado (${o.driverArrivingAt})` : '📍 Estoy a punto de llegar'}
+                          ${o.driverArriving ? `✓ Avisado (${o.driverArrivingAt})` : '📍 Ya mero llego'}
                         </button>
                       </div>
                     `}
@@ -2705,7 +2772,7 @@
             sendSystemBarNotification('EnvíoJRZ · ¡Tu pedido ya va en camino!', `El repartidor recogió ${ro.id} y comenzó el viaje.`);
           }
           if (prev && !prev.driverArriving && ro.driverArriving) {
-            sendSystemBarNotification('EnvíoJRZ · ¡Estoy a punto de llegar!', `Tu repartidor ya va llegando con ${ro.id}.`);
+            sendSystemBarNotification('EnvíoJRZ · ¡Ya mero llega tu repartidor!', `Tu repartidor ya va llegando con ${ro.id}.`);
           }
         });
 
