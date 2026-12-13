@@ -90,6 +90,7 @@
       burgerTimer: null,
       firestoreReady: false,
       isRemoteSync: false,
+      fcmToken: '',
       adminEmail: 'contacto@enviojrz.mx',
 
       // Autenticación por rol (1 perfil de muestra por rol)
@@ -432,7 +433,7 @@
     });
 
     // =========================================================================
-    // NOTIFICACIONES FUERA DE LA APP (BARRA DEL SISTEMA) Y COPIA DE DIRECCIÓN
+    // NOTIFICACIONES FUERA DE LA APP (SERVICE WORKER + FCM + BARRA DEL SISTEMA)
     // =========================================================================
     function playNotificationChime() {
       try {
@@ -456,16 +457,19 @@
 
     async function requestPushPermission() {
       if (!('Notification' in window)) return false;
-      if (Notification.permission === 'granted') return true;
-      if (Notification.permission !== 'denied') {
+      let granted = Notification.permission === 'granted';
+      if (Notification.permission === 'default') {
         try {
           const res = await Notification.requestPermission();
-          return res === 'granted';
+          granted = res === 'granted';
         } catch (_) {
-          return false;
+          granted = false;
         }
       }
-      return false;
+      if (granted && typeof window.activarTokenFCM === 'function') {
+        window.activarTokenFCM();
+      }
+      return granted;
     }
 
     async function sendSystemBarNotification(title, body) {
@@ -473,13 +477,25 @@
       playNotificationChime();
       try {
         const ok = await requestPushPermission();
-        if (ok) {
-          new Notification(title, {
-            body,
-            tag: 'enviojrz-' + Date.now(),
-            renotify: true
-          });
+        if (!ok) return;
+
+        const notifOptions = {
+          body,
+          tag: 'enviojrz-' + Date.now(),
+          renotify: true,
+          vibrate: [200, 100, 200]
+        };
+
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration('/firebase-messaging-sw.js')
+            || await navigator.serviceWorker.ready;
+          if (reg && typeof reg.showNotification === 'function') {
+            await reg.showNotification(title, notifOptions);
+            return;
+          }
         }
+
+        new Notification(title, notifOptions);
       } catch (e) {
         console.warn('Notificación del sistema en espera:', e);
       }
@@ -2648,9 +2664,9 @@
     };
   </script>
 
-  <!-- CONEXIÓN EN TIEMPO REAL CON FIREBASE FIRESTORE (PROYECTO: enviojrz) -->
+  <!-- CONEXIÓN EN TIEMPO REAL CON FIREBASE FIRESTORE Y FCM (PROYECTO: enviojrz) -->
   <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import {
       getFirestore,
       collection,
@@ -2659,6 +2675,11 @@
       onSnapshot,
       serverTimestamp
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import {
+      getMessaging,
+      getToken,
+      onMessage
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-messaging.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyCUNsrOXNTcb0l3xhStg67EyHvBAI0fSG0",
@@ -2669,7 +2690,9 @@
       appId: "1:668267526693:web:4b720ada9c9c9cd8469dcc"
     };
 
-    const app = initializeApp(firebaseConfig);
+    const VAPID_PUBLIC_KEY = "BJlNvpjYZTv2dyvOJKuTlNtl-P75SR8iFububggWp_mTJXlm2-D69ue2UCbE3zUF51WdOVL1F1eTSJNrrrU-xkE";
+
+    const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
     const db = getFirestore(app);
     const colPedidos = collection(db, "pedidos_enviojrz");
 
@@ -2687,7 +2710,75 @@
       return id;
     };
 
+    let messagingInstance = null;
+    let swRegistration = null;
+
+    async function initPushMessaging(askPermissionIfNeeded = false) {
+      try {
+        if (!("serviceWorker" in navigator) || !("Notification" in window)) {
+          return null;
+        }
+
+        if (!swRegistration) {
+          swRegistration = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
+        }
+
+        if (Notification.permission === "default" && askPermissionIfNeeded) {
+          await Notification.requestPermission();
+        }
+
+        if (Notification.permission !== "granted") {
+          return null;
+        }
+
+        if (!messagingInstance) {
+          messagingInstance = getMessaging(app);
+          onMessage(messagingInstance, (payload) => {
+            const title = payload.notification?.title || payload.data?.title || "EnvíoJRZ & El Honesto";
+            const body = payload.notification?.body || payload.data?.body || "Tienes una actualización en tu pedido.";
+            sendSystemBarNotification(title, body);
+          });
+        }
+
+        const token = await getToken(messagingInstance, {
+          vapidKey: VAPID_PUBLIC_KEY,
+          serviceWorkerRegistration: swRegistration
+        });
+
+        if (token) {
+          state.fcmToken = token;
+          const roleKey = (state.session?.role || "general")
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, "_");
+          const phoneKey = (state.session?.phone || "sin_tel").replace(/\D/g, "") || "sin_tel";
+          const docId = `${roleKey}_${phoneKey}_${token.slice(-12)}`;
+
+          await setDoc(
+            doc(db, "tokens_fcm", docId),
+            {
+              token,
+              role: state.session?.role || "General",
+              userName: state.session?.userName || "Usuario",
+              phone: state.session?.phone || "",
+              updatedAt: serverTimestamp()
+            },
+            { merge: true }
+          );
+        }
+
+        return token;
+      } catch (err) {
+        console.warn("FCM en espera de permiso o soporte del navegador:", err);
+        return null;
+      }
+    }
+
+    window.activarTokenFCM = function () {
+      return initPushMessaging(true);
+    };
+
     state.firestoreReady = true;
+    initPushMessaging(false);
 
     onSnapshot(
       colPedidos,
