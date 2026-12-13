@@ -48,7 +48,10 @@
       scrollbar-width: none;
     }
     input[type="range"] {
-      accent-color: #f59e0b;
+      accent-color: #10b981;
+    }
+    input[type="range"].isr-range {
+      accent-color: #a855f7;
     }
     @keyframes fadeSlide {
       from { opacity: 0; transform: translateY(-6px); }
@@ -70,13 +73,8 @@
 
   <!-- Contenedor Móvil Centrado, Compacto y Separado de la Barra Superior -->
   <div class="app-shell">
-    
-    <!-- Notificación Flotante (Sin alert) -->
     <div id="toast-container" class="absolute top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] pointer-events-none flex flex-col gap-2"></div>
-
-    <!-- Vista Principal Dinámica -->
     <div id="app" class="flex-1 flex flex-col min-h-0 overflow-hidden"></div>
-
   </div>
 
   <script>
@@ -85,16 +83,18 @@
     // =========================================================================
     const state = {
       view: 'home', // 'home' | 'login' | 'food' | 'restaurant' | 'driver' | 'envio' | 'admin'
-      navHistory: [], // Pila de historial interno para botón ← de la app y atrás del teléfono
+      adminTab: 'resumen', // 'resumen' | 'auditoria'
+      isrRatePct: 2.0, // Configurable de 0.5% a 4.0% (incluye 3.5%)
+      navHistory: [],
       burgerTaps: 0,
       burgerTimer: null,
       firestoreReady: false,
       isRemoteSync: false,
       adminEmail: 'contacto@enviojrz.mx',
 
-      // Autenticación por rol (un perfil de muestra por cada rol)
-      authGateRole: 'cliente', // 'cliente' | 'repartidor'
-      authTab: 'login', // 'login' | 'register'
+      // Autenticación por rol (1 perfil de muestra por rol)
+      authGateRole: 'cliente',
+      authTab: 'login',
       clientAuthenticated: false,
       driverAuthenticated: false,
 
@@ -123,7 +123,6 @@
         storeName: 'Burritos El Crisol JRZ'
       },
 
-      // Sesión actual
       session: {
         role: 'Cliente',
         userName: 'Alejandro M.',
@@ -139,14 +138,13 @@
       foodCategory: 'Todos',
       foodSearch: '',
       selectedStoreId: 'st1',
-      distanceKm: 3.0,
-      tipPercent: 10, // 0, 10, 15, 20, 'custom'
+      tipPercent: 10,
       customTip: 25,
       highRiskZone: false,
       paymentCard: 'Mercado Pago · Tarjeta Digital •••• 4829',
       activeOrderId: 'ORD-4912',
 
-      // Catálogo de Restaurantes Locales en Ciudad Juárez (con coordenadas visuales en radar)
+      // Catálogo de Restaurantes Locales en Ciudad Juárez (con coordenadas de corredor)
       stores: [
         {
           id: 'st1',
@@ -155,6 +153,7 @@
           rating: '4.9',
           eta: '20-30 min',
           corridor: 'Pronaf / Av. Tecnológico',
+          coords: { x: 34, y: 32 },
           mapX: 34,
           mapY: 32,
           gradient: 'from-amber-600 via-orange-600 to-red-800',
@@ -174,6 +173,7 @@
           rating: '4.9',
           eta: '20-30 min',
           corridor: 'Av. de las Torres / Zaragoza',
+          coords: { x: 74, y: 64 },
           mapX: 74,
           mapY: 64,
           gradient: 'from-red-600 via-rose-700 to-slate-900',
@@ -192,6 +192,7 @@
           rating: '4.8',
           eta: '25-35 min',
           corridor: 'Blvd. Gómez Morín',
+          coords: { x: 56, y: 44 },
           mapX: 56,
           mapY: 44,
           gradient: 'from-cyan-600 via-teal-700 to-emerald-900',
@@ -210,6 +211,7 @@
           rating: '4.8',
           eta: '20-30 min',
           corridor: 'Campos Elíseos / Tomás Fernández',
+          coords: { x: 62, y: 24 },
           mapX: 62,
           mapY: 24,
           gradient: 'from-yellow-600 via-amber-700 to-stone-900',
@@ -222,23 +224,22 @@
         }
       ],
 
-      // Carrito actual del cliente
       cart: [],
 
-      // Estado del Repartidor
+      // Repartidor (Pase Cuatrimestral $400 MXN aplicado como suscripción activa)
       driver: {
         name: 'Carlos Méndez · Unidad #104',
         online: true,
-        quadPassActive: true, // Pase Cuatrimestral ($400 MXN / 4 meses)
-        batchFilter: 'caliente', // 'caliente' (rango corto) | 'fria' (radio extendido)
+        quadPassActive: true,
+        quadPassFee: 400.00,
+        batchFilter: 'caliente',
         walletToday: 584.60,
         radarStoreId: 'st1'
       },
 
-      // Estado EnvíoJRZ
+      // EnvíoJRZ (distancia calculada automáticamente desde origen a destino)
       envio: {
-        unit: 'moto', // 'moto' | 'carro' | 'troca'
-        distanceKm: 4.5,
+        unit: 'moto',
         maniobras: false,
         highRisk: false,
         origin: 'Av. Tecnológico 4520, Pronaf',
@@ -248,7 +249,6 @@
         card: 'Mercado Pago · Tarjeta Digital •••• 4829'
       },
 
-      // Un solo pedido inicial de muestra para poder probar sin saturar
       orders: [
         {
           id: 'ORD-4912',
@@ -267,7 +267,7 @@
           riskBonus: 0.00,
           maniobrasFee: 0.00,
           pin: '4829',
-          status: 'preparando', // 'preparando' | 'en_ruta' | 'entregado'
+          status: 'preparando',
           readyForPickup: false,
           driverArriving: false,
           driverArrivingAt: '',
@@ -278,9 +278,84 @@
         }
       ],
 
-      // Orden seleccionada en el Recuadro Específico de Auditoría Administrativa
       selectedAuditOrderId: 'ORD-4912'
     };
+
+    // =========================================================================
+    // CALCULADORA AUTOMÁTICA DE DIRECCIÓN EN CD. JUÁREZ + SEGURO DE CONEXIÓN
+    // =========================================================================
+    const JUAREZ_ZONES = [
+      { keys: ['pronaf', 'tecnologico', 'tecnológico', 'pemex', 'consulado'], x: 34, y: 32, zone: 'Pronaf / Tecnológico' },
+      { keys: ['gomez morin', 'gómez morín', 'campestre', 'campos eliseos', 'campos elíseos', 'tomas fernandez', 'tomás fernández'], x: 58, y: 28, zone: 'Gómez Morín / Campestre' },
+      { keys: ['las torres', 'torres', 'zaragoza', 'clouthier', 'nava', 'juarez porvenir'], x: 74, y: 64, zone: 'Las Torres / Zaragoza' },
+      { keys: ['centro', 'catedral', '16 de septiembre', 'juárez centro', 'juarez centro'], x: 38, y: 54, zone: 'Centro Histórico' },
+      { keys: ['anapra', 'poniente', 'puerto de anapra'], x: 16, y: 46, zone: 'Poniente / Anapra' },
+      { keys: ['aztecas', 'nuevo hipodromo', 'nuevo hipódromo', 'insurgentes', 'eje vial'], x: 44, y: 68, zone: 'Aztecas / Eje Vial' },
+      { keys: ['misiones', 'jarudo', 'valle del sol', 'parajes'], x: 78, y: 42, zone: 'Valle del Sol / Misiones' }
+    ];
+
+    function locateJuarezAddress(addressText, fallbackCoords = { x: 48, y: 52 }) {
+      const text = (addressText || '').trim().toLowerCase();
+      if (!text || text.length < 6) {
+        return { x: fallbackCoords.x, y: fallbackCoords.y, zone: 'Respaldo de seguridad (dirección corta)', usedFallback: true };
+      }
+      for (const z of JUAREZ_ZONES) {
+        if (z.keys.some(k => text.includes(k))) {
+          const jitterX = ((text.length % 5) - 2) * 1.4;
+          const jitterY = (((text.charCodeAt(text.length - 1) || 0) % 5) - 2) * 1.4;
+          return {
+            x: Math.max(8, Math.min(92, z.x + jitterX)),
+            y: Math.max(8, Math.min(92, z.y + jitterY)),
+            zone: z.zone,
+            usedFallback: false
+          };
+        }
+      }
+      let hash = 0;
+      for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) % 997;
+      return {
+        x: 22 + (hash % 58),
+        y: 22 + ((hash * 7) % 58),
+        zone: 'Sector Cd. Juárez',
+        usedFallback: false
+      };
+    }
+
+    function calculateAutoDistanceKm(originText, destText, originCoords = null) {
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const originPt = originCoords
+        ? { x: originCoords.x, y: originCoords.y, zone: 'Local origen', usedFallback: false }
+        : locateJuarezAddress(originText, { x: 45, y: 45 });
+      const destPt = locateJuarezAddress(destText, originPt);
+
+      const dx = destPt.x - originPt.x;
+      const dy = destPt.y - originPt.y;
+      const rawDist = Math.hypot(dx, dy);
+
+      if (isOffline || destPt.usedFallback || originPt.usedFallback) {
+        return {
+          km: 3.5,
+          zoneName: destPt.zone,
+          isFallbackSafe: true,
+          reason: isOffline ? 'Sin conexión de red: tarifa segura aplicada' : 'Dirección en verificación: tarifa segura aplicada'
+        };
+      }
+
+      const km = Number(Math.max(1.5, Math.min(16.0, 1.5 + rawDist * 0.16)).toFixed(1));
+      return {
+        km,
+        zoneName: destPt.zone,
+        isFallbackSafe: false,
+        reason: `Calculado automáticamente (${originPt.zone} → ${destPt.zone})`
+      };
+    }
+
+    function getActiveClientAddress() {
+      if (state.session.useExternalAddress && state.session.externalAddress.trim()) {
+        return state.session.externalAddress.trim();
+      }
+      return state.session.address.trim() || 'Av. Tecnológico 4520, Pronaf, Cd. Juárez';
+    }
 
     // =========================================================================
     // HISTORIAL DE NAVEGACIÓN (FLECHA INTERNA ← Y FLECHA ATRÁS DEL CELULAR)
@@ -288,6 +363,7 @@
     function getNavSnapshot() {
       return {
         view: state.view,
+        adminTab: state.adminTab,
         foodSubView: state.foodSubView,
         selectedStoreId: state.selectedStoreId,
         authGateRole: state.authGateRole,
@@ -298,6 +374,7 @@
     function applyNavSnapshot(snap) {
       if (!snap) return;
       state.view = snap.view || 'home';
+      if (snap.adminTab) state.adminTab = snap.adminTab;
       state.foodSubView = snap.foodSubView || 'feed';
       if (snap.selectedStoreId) state.selectedStoreId = snap.selectedStoreId;
       if (snap.authGateRole) state.authGateRole = snap.authGateRole;
@@ -308,6 +385,7 @@
       const current = getNavSnapshot();
       const target = { ...current, ...nextProps };
       const isSame = current.view === target.view
+        && current.adminTab === target.adminTab
         && current.foodSubView === target.foodSubView
         && current.selectedStoreId === target.selectedStoreId
         && current.authGateRole === target.authGateRole
@@ -326,7 +404,7 @@
       render();
     }
 
-    function goBack(fromPopstate = false) {
+    function goBack() {
       if (state.navHistory.length > 0) {
         const prev = state.navHistory.pop();
         applyNavSnapshot(prev);
@@ -334,8 +412,7 @@
         return;
       }
       if (state.view === 'food' && state.foodSubView !== 'feed') {
-        const fallbackSub = state.foodSubView === 'checkout' ? 'store' : 'feed';
-        state.foodSubView = fallbackSub;
+        state.foodSubView = state.foodSubView === 'checkout' ? 'store' : 'feed';
         render();
         return;
       }
@@ -348,12 +425,12 @@
 
     window.addEventListener('popstate', () => {
       if (state.navHistory.length > 0 || state.view !== 'home' || (state.view === 'food' && state.foodSubView !== 'feed')) {
-        goBack(true);
+        goBack();
       }
     });
 
     // =========================================================================
-    // NOTIFICACIONES DE BARRA / PUSH Y MAPA DIRECTO
+    // NOTIFICACIONES DE BARRA / PUSH, MAPA DIRECTO Y RESPALDO LOCAL SIN CONEXIÓN
     // =========================================================================
     async function requestPushPermission() {
       if (!('Notification' in window)) return false;
@@ -389,14 +466,31 @@
       window.open(url, '_blank', 'noopener,noreferrer');
     }
 
-    // Puente de sincronización con Firebase Firestore
+    function saveLocalBackupOrders() {
+      try {
+        localStorage.setItem('enviojrz_backup_orders_v1', JSON.stringify(state.orders));
+      } catch (_) {}
+    }
+
+    function loadLocalBackupOrders() {
+      try {
+        const raw = localStorage.getItem('enviojrz_backup_orders_v1');
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
     async function syncOrderToCloud(order) {
+      saveLocalBackupOrders();
       if (state.isRemoteSync) return;
       if (typeof window.fbGuardarPedido === 'function') {
         try {
           await window.fbGuardarPedido(order);
         } catch (err) {
-          console.warn('Firestore pendiente de permisos o conexión:', err);
+          console.warn('Respaldo local activo (sin conexión o permisos):', err);
         }
       }
     }
@@ -448,7 +542,10 @@
       const count = state.cart.reduce((acc, item) => acc + item.qty, 0);
       const totalPoints = state.cart.reduce((acc, item) => acc + item.points * item.qty, 0);
       const foodSubtotal = state.cart.reduce((acc, item) => acc + item.price * item.qty, 0);
-      const dist = Number(state.distanceKm) || 3.0;
+      const store = state.stores.find(s => s.id === (state.cart[0]?.storeId || state.selectedStoreId)) || state.stores[0];
+      const activeAddr = getActiveClientAddress();
+      const distCalc = calculateAutoDistanceKm(store.corridor, activeAddr, store.coords);
+      const dist = distCalc.km;
       const extraKm = Math.max(0, dist - 3.0);
       const extraKmFee = Number((extraKm * 7.50).toFixed(2));
       const tier = getLoadTierInfo(totalPoints);
@@ -466,6 +563,7 @@
         totalPoints,
         foodSubtotal,
         dist,
+        distCalc,
         extraKm,
         extraKmFee,
         tier,
@@ -474,6 +572,33 @@
         riskBonus,
         grandTotal,
         thermal
+      };
+    }
+
+    function computeEnvioTotals() {
+      const baseRates = { moto: 66, carro: 110, troca: 170 };
+      const unitNames = { moto: 'Moto', carro: 'Carro', troca: 'Troca' };
+      const distCalc = calculateAutoDistanceKm(state.envio.origin, state.envio.destination, null);
+      const dist = distCalc.km;
+      const extraKm = Math.max(0, dist - 3.0);
+      const extraKmFee = Number((extraKm * 7.50).toFixed(2));
+      const baseShipping = Number((baseRates[state.envio.unit] + extraKmFee).toFixed(2));
+      const maniobras = (state.envio.unit === 'troca' && state.envio.maniobras) ? 60.00 : 0.00;
+      const risk = state.envio.highRisk ? 10.00 : 0.00;
+      const tip = 15.00;
+      const total = Number((baseShipping + maniobras + risk + tip).toFixed(2));
+
+      return {
+        unitName: unitNames[state.envio.unit],
+        dist,
+        distCalc,
+        extraKm,
+        extraKmFee,
+        baseShipping,
+        maniobras,
+        risk,
+        tip,
+        total
       };
     }
 
@@ -526,7 +651,7 @@
     }
 
     // =========================================================================
-    // ACCIONES DE NAVEGACIÓN, AUTENTICACIÓN Y LOGOTIPO SILENCIOSO (7 CLICS)
+    // NAVEGACIÓN, AUTENTICACIÓN Y LOGOTIPO SILENCIOSO (7 CLICS)
     // =========================================================================
     function handleBurgerLogoTap() {
       state.burgerTaps += 1;
@@ -537,7 +662,7 @@
 
       if (state.burgerTaps >= 7) {
         state.burgerTaps = 0;
-        pushNavState({ view: 'admin' });
+        pushNavState({ view: 'admin', adminTab: 'resumen' });
       }
     }
 
@@ -625,7 +750,6 @@
           pushNavState({ view: 'food', foodSubView: 'feed' });
         }
       } else {
-        // Repartidor
         if (state.authTab === 'login') {
           const phone = cleanPhone(document.getElementById('auth-phone')?.value);
           const pass = (document.getElementById('auth-pass')?.value || '').trim();
@@ -669,7 +793,7 @@
     }
 
     // =========================================================================
-    // ACCIONES EL HONESTO FOOD (CLIENTE)
+    // ACCIONES EL HONESTO FOOD, RESTAURANTE, REPARTIDOR Y ENVÍOJRZ
     // =========================================================================
     function openRestaurant(storeId) {
       pushNavState({ view: 'food', foodSubView: 'store', selectedStoreId: storeId });
@@ -781,9 +905,6 @@
       pushNavState({ view: 'food', foodSubView: 'tracking' });
     }
 
-    // =========================================================================
-    // ACCIONES RESTAURANTE, REPARTIDOR, CHAT Y ENVÍOJRZ
-    // =========================================================================
     function markOrderReadyForDelivery(orderId) {
       const order = state.orders.find(o => o.id === orderId);
       if (!order) return;
@@ -824,11 +945,7 @@
       if (!order || !text) return;
       if (!Array.isArray(order.messages)) order.messages = [];
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      order.messages.push({
-        sender: senderLabel,
-        text,
-        time: now
-      });
+      order.messages.push({ sender: senderLabel, text, time: now });
       if (inputEl) inputEl.value = '';
       syncOrderToCloud(order);
       render();
@@ -883,13 +1000,7 @@
     }
 
     function createEnvioOrder() {
-      const baseRates = { moto: 66, carro: 110, troca: 170 };
-      const unitNames = { moto: 'Moto', carro: 'Carro', troca: 'Troca' };
-      const dist = Number(state.envio.distanceKm) || 4.5;
-      const extraKmFee = dist > 3.0 ? Number(((dist - 3.0) * 7.50).toFixed(2)) : 0;
-      const shippingFee = Number((baseRates[state.envio.unit] + extraKmFee).toFixed(2));
-      const maniobrasFee = (state.envio.unit === 'troca' && state.envio.maniobras) ? 60.00 : 0.00;
-      const riskBonus = state.envio.highRisk ? 10.00 : 0.00;
+      const calc = computeEnvioTotals();
       const origin = document.getElementById('envio-origin')?.value.trim() || state.envio.origin;
       const dest = document.getElementById('envio-dest')?.value.trim() || state.envio.destination;
       const desc = document.getElementById('envio-desc')?.value.trim() || state.envio.description;
@@ -905,18 +1016,18 @@
         id: 'ENV-' + Math.floor(1000 + Math.random() * 9000),
         type: 'envio',
         storeName: 'EnvíoJRZ Paquetería',
-        summary: `${unitNames[state.envio.unit]}: ${desc}`,
-        address: `${origin} → ${dest} (${dist.toFixed(1)} km)`,
+        summary: `${calc.unitName}: ${desc}`,
+        address: `${origin} → ${dest} (${calc.dist.toFixed(1)} km)`,
         externalResponsibility: Boolean(state.envio.externalResponsibility),
-        distanceKm: dist,
+        distanceKm: calc.dist,
         totalPoints: state.envio.unit === 'troca' ? 16 : state.envio.unit === 'carro' ? 8 : 3,
-        unitAssigned: unitNames[state.envio.unit],
+        unitAssigned: calc.unitName,
         thermal: 'n/a',
         foodSubtotal: 0,
-        shippingFee,
-        tip: 15.00,
-        riskBonus,
-        maniobrasFee,
+        shippingFee: calc.baseShipping,
+        tip: calc.tip,
+        riskBonus: calc.risk,
+        maniobrasFee: calc.maniobras,
         pin,
         status: 'preparando',
         readyForPickup: true,
@@ -983,9 +1094,7 @@
               </p>
             </div>
 
-            <!-- 3 Tarjetas Principales -->
             <div class="space-y-3">
-              <!-- Tarjeta 1: Pedir Comida · El Honesto Food -->
               <button type="button" onclick="navigate('food')"
                 class="w-full text-left rounded-3xl p-[1px] bg-gradient-to-r from-amber-500 to-orange-500 shadow-lg shadow-amber-500/15 active:scale-[0.99] transition">
                 <div class="rounded-[23px] bg-gradient-to-br from-amber-500 via-amber-500 to-orange-600 p-3.5 text-slate-950 flex items-center justify-between gap-3">
@@ -1001,7 +1110,6 @@
                 </div>
               </button>
 
-              <!-- Tarjeta 2: Entrar como Repartidor -->
               <button type="button" onclick="navigate('driver')"
                 class="w-full text-left rounded-3xl p-[1px] bg-gradient-to-r from-yellow-400 to-amber-400 shadow-lg shadow-yellow-500/15 active:scale-[0.99] transition">
                 <div class="rounded-[23px] bg-gradient-to-br from-yellow-400 via-yellow-400 to-amber-500 p-3.5 text-slate-950 flex items-center justify-between gap-3">
@@ -1017,7 +1125,6 @@
                 </div>
               </button>
 
-              <!-- Tarjeta 3: Envíos y Paquetería · EnvíoJRZ -->
               <button type="button" onclick="navigate('envio')"
                 class="w-full text-left rounded-3xl p-[1px] bg-gradient-to-r from-emerald-500 to-teal-500 shadow-lg shadow-emerald-500/15 active:scale-[0.99] transition">
                 <div class="rounded-[23px] bg-gradient-to-br from-emerald-500 via-emerald-500 to-teal-600 p-3.5 text-slate-950 flex items-center justify-between gap-3">
@@ -1035,7 +1142,6 @@
             </div>
           </div>
 
-          <!-- Pie institucional limpio -->
           <div class="pt-4 flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-800/60 mt-4">
             <span>Mercado Pago · PIN de Seguridad</span>
             <span class="text-slate-400 font-semibold">Ciudad Juárez, Chih.</span>
@@ -1045,7 +1151,7 @@
     }
 
     // =========================================================================
-    // PANTALLA 2: INICIO DE SESIÓN Y REGISTRO (USUARIOS Y CONDUCTORES)
+    // PANTALLA 2: INICIO DE SESIÓN Y REGISTRO
     // =========================================================================
     function renderLogin() {
       const isDriver = state.authGateRole === 'repartidor';
@@ -1062,7 +1168,6 @@
 
         <main class="flex-1 p-4 flex flex-col justify-between overflow-y-auto no-scrollbar">
           <div class="space-y-3.5">
-            <!-- Selector Usuario / Repartidor -->
             <div class="grid grid-cols-2 gap-2 bg-[#111827] p-1 rounded-2xl border border-slate-800">
               <button type="button" onclick="state.authGateRole='cliente'; state.authTab='login'; render()"
                 class="py-2 rounded-xl text-xs font-black transition ${!isDriver ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}">
@@ -1075,7 +1180,6 @@
             </div>
 
             <div class="bg-[#111827] border border-slate-800 rounded-3xl p-4 space-y-3.5">
-              <!-- Pestañas Iniciar Sesión / Registrarse -->
               <div class="grid grid-cols-2 gap-2 border-b border-slate-800 pb-2.5">
                 <button type="button" onclick="state.authTab='login'; render()"
                   class="py-2 rounded-xl text-xs font-extrabold border ${state.authTab === 'login' ? 'bg-slate-800 border-amber-500/60 text-white' : 'bg-transparent border-transparent text-slate-400'}">
@@ -1203,7 +1307,6 @@
               `}
             </div>
 
-            <!-- Accesos directos con perfil único de muestra -->
             <div class="bg-[#111827]/70 border border-slate-800/80 rounded-2xl p-3 space-y-2">
               <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Acceso directo (1 perfil de muestra por rol)</div>
               <div class="grid grid-cols-2 gap-1.5">
@@ -1235,7 +1338,7 @@
     }
 
     // =========================================================================
-    // PANTALLA 3: EL HONESTO FOOD (CLIENTE — ESTILO UBER EATS LIMPIO)
+    // PANTALLA 3: EL HONESTO FOOD (DISTANCIA AUTOMÁTICA POR DIRECCIÓN)
     // =========================================================================
     function renderFood() {
       const totals = computeCartTotals();
@@ -1316,13 +1419,12 @@
 
               <div class="pt-2 border-t border-slate-800 text-xs space-y-1 text-slate-300">
                 <div class="flex justify-between"><span class="text-slate-400">Dirección:</span><span class="font-semibold text-right">${order.address}</span></div>
-                <div class="flex justify-between"><span class="text-slate-400">Distancia estimada:</span><span class="font-semibold">${order.distanceKm.toFixed(1)} km</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Distancia calculada:</span><span class="font-semibold">${order.distanceKm.toFixed(1)} km</span></div>
                 <div class="flex justify-between"><span class="text-slate-400">Carga del pedido:</span><span class="font-semibold">${order.totalPoints} pts (${order.unitAssigned})</span></div>
                 <div class="flex justify-between"><span class="text-slate-400">Total pagado (Mercado Pago):</span><span class="font-black text-amber-400">${formatMXN(order.foodSubtotal + order.shippingFee + order.tip + order.riskBonus)}</span></div>
               </div>
             </div>
 
-            <!-- Chat interno Usuario ↔ Conductor -->
             <div class="bg-[#111827] border border-slate-800 rounded-3xl p-3.5 space-y-2.5">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-black text-white">💬 Chat directo con el conductor</span>
@@ -1380,18 +1482,21 @@
               </p>
             </div>
 
-            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2">
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-1.5">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-slate-200">Distancia estimada de entrega</span>
-                <span class="px-2.5 py-0.5 rounded-full bg-slate-800 text-amber-400 text-xs font-black">${totals.dist.toFixed(1)} km</span>
+                <span class="text-xs font-bold text-slate-200">Distancia automática por dirección</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-black">
+                  ${totals.dist.toFixed(1)} km
+                </span>
               </div>
-              <input type="range" min="1.0" max="12.0" step="0.5" value="${totals.dist}"
-                oninput="state.distanceKm=parseFloat(this.value); render()" class="w-full cursor-pointer" />
-              <div class="flex justify-between text-[10px] text-slate-400">
-                <span>1.0 km</span>
-                <span>Tarifa base hasta 3.0 km ($40.00)</span>
-                <span>12.0 km</span>
+              <div class="text-[11px] text-slate-400">
+                ${totals.distCalc.reason}
               </div>
+              ${totals.distCalc.isFallbackSafe ? `
+                <div class="text-[10px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-2.5 py-1.5">
+                  🛡️ Seguro activo: se aplicó tarifa base segura por falta de conexión o dirección corta.
+                </div>
+              ` : ''}
             </div>
 
             <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2">
@@ -1414,14 +1519,13 @@
               `).join('')}
             </div>
 
-            <!-- Dirección establecida vs. dirección ajena bajo responsabilidad del usuario -->
             <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2.5">
               <div>
                 <div class="flex items-center justify-between mb-1">
                   <label class="text-[11px] font-bold text-slate-400">Dirección establecida del perfil</label>
                   <span class="text-[10px] font-bold text-emerald-400">Cuenta verificada</span>
                 </div>
-                <input type="text" value="${state.session.address}" onchange="state.session.address=this.value"
+                <input type="text" value="${state.session.address}" onchange="state.session.address=this.value; render()"
                   ${state.session.useExternalAddress ? 'disabled' : ''}
                   class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500 disabled:opacity-50" />
               </div>
@@ -1435,7 +1539,7 @@
               ${state.session.useExternalAddress ? `
                 <div class="space-y-2 bg-[#090d16] border border-amber-500/40 rounded-xl p-3">
                   <label class="block text-[11px] font-bold text-amber-300">Nueva dirección de entrega</label>
-                  <input type="text" value="${state.session.externalAddress}" oninput="state.session.externalAddress=this.value"
+                  <input type="text" value="${state.session.externalAddress}" oninput="state.session.externalAddress=this.value; render()"
                     placeholder="Calle, número, colonia y referencia"
                     class="w-full rounded-xl bg-[#111827] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500" />
                   <label class="flex items-start gap-2 pt-1 cursor-pointer">
@@ -1616,7 +1720,7 @@
             </button>
             <div class="min-w-0 flex-1">
               <div class="text-[10px] font-extrabold uppercase text-amber-400">Entregar a ${state.session.userName}</div>
-              <input type="text" value="${state.session.address}" onchange="state.session.address=this.value"
+              <input type="text" value="${state.session.address}" onchange="state.session.address=this.value; render()"
                 class="w-full bg-transparent text-xs font-bold text-white outline-none truncate" />
             </div>
             <button type="button" onclick="pushNavState({ view: 'home', foodSubView: 'feed' })" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 shrink-0">
@@ -1694,7 +1798,7 @@
     }
 
     // =========================================================================
-    // PANTALLA 4: RESTAURANTE / CORRESPONSAL (85% LOCAL / 15% APP + LISTO + PIN)
+    // PANTALLA 4: RESTAURANTE / CORRESPONSAL
     // =========================================================================
     function renderRestaurant() {
       const foodOrders = state.orders.filter(o => o.type === 'food');
@@ -1782,7 +1886,7 @@
     }
 
     // =========================================================================
-    // PANTALLA 5: REPARTIDOR (MAPA DE RESTAURANTES + PUSH + MAPA DIRECTO + CHAT)
+    // PANTALLA 5: REPARTIDOR
     // =========================================================================
     function renderDriver() {
       const d = state.driver;
@@ -1817,7 +1921,6 @@
             </div>
           </div>
 
-          <!-- MAPITA DE RESTAURANTES EN CIUDAD JUÁREZ PARA ESPERA EN DASHBOARD -->
           <div class="bg-[#111827] border border-slate-800 rounded-3xl p-3.5 space-y-2.5">
             <div class="flex items-center justify-between">
               <div>
@@ -1830,9 +1933,7 @@
               </button>
             </div>
 
-            <!-- Mapa esquemático interactivo de corredores de Ciudad Juárez -->
             <div class="relative h-36 rounded-2xl bg-[#070b14] border border-slate-800 overflow-hidden">
-              <!-- Vialidades principales de referencia -->
               <svg class="absolute inset-0 w-full h-full opacity-35" viewBox="0 0 100 100" preserveAspectRatio="none">
                 <line x1="10" y1="20" x2="92" y2="82" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="2,2" />
                 <line x1="15" y1="75" x2="88" y2="18" stroke="#f59e0b" stroke-width="1.1" />
@@ -1843,20 +1944,18 @@
 
               <div class="absolute top-2 left-2.5 text-[9px] font-bold text-slate-500">Av. Tecnológico · Gómez Morín · Las Torres</div>
 
-              <!-- Posición actual del repartidor -->
               <div style="left: 48%; top: 52%;" class="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
                 <span class="w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-slate-950 radar-pulse"></span>
                 <span class="text-[9px] font-black text-emerald-300 bg-slate-950/85 px-1.5 rounded mt-0.5">Tú</span>
               </div>
 
-              <!-- Pines de Restaurantes Locales -->
               ${state.stores.map(st => {
                 const hasPending = availableOrders.some(o => o.storeName === st.name);
                 const isSelected = st.id === selectedRadarStore.id;
                 return `
                   <button type="button" onclick="state.driver.radarStoreId='${st.id}'; render()"
                     style="left: ${st.mapX}%; top: ${st.mapY}%;"
-                    class="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group">
+                    class="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
                     <span class="px-1.5 py-0.5 rounded-full text-xs shadow-lg border ${hasPending ? 'bg-amber-500 text-slate-950 border-white font-black animate-bounce' : isSelected ? 'bg-sky-500 text-slate-950 border-white' : 'bg-slate-900/95 text-white border-slate-700'}">
                       ${st.emoji}
                     </span>
@@ -1907,11 +2006,6 @@
                   ❄️ Fría / Bebidas · Radio extendido
                 </button>
               </div>
-              <div class="text-[10px] text-slate-400">
-                ${d.batchFilter === 'caliente'
-                  ? 'Comida caliente: agrupa hasta 4–6 entregas únicamente en rango corto (≤ 3.5 km) para conservar temperatura.'
-                  : 'Comida fría y bebidas: permite radio extendido en el mismo corredor sin comprometer calidad.'}
-              </div>
             </div>
           </div>
 
@@ -1935,7 +2029,6 @@
                       </div>
                     </div>
 
-                    <!-- Botones de Mapa Directo + Estoy a punto de llegar -->
                     <div class="grid grid-cols-2 gap-2">
                       <button type="button" onclick="openDestinationInMaps('${o.address.replace(/'/g, "\\'")}')"
                         class="py-2 px-2 rounded-xl bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[11px] font-black flex items-center justify-center gap-1">
@@ -1947,7 +2040,6 @@
                       </button>
                     </div>
 
-                    <!-- Chat interno Repartidor ↔ Cliente -->
                     <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 space-y-2">
                       <div class="text-[10px] font-bold text-slate-400 uppercase">💬 Mensajes con el usuario</div>
                       <div class="max-h-24 overflow-y-auto space-y-1">
@@ -2020,18 +2112,10 @@
     }
 
     // =========================================================================
-    // PANTALLA 6: ENVÍOJRZ (PAQUETERÍA Y MANDADOS LOCALES)
+    // PANTALLA 6: ENVÍOJRZ (CÁLCULO AUTOMÁTICO POR DIRECCIÓN + SEGURO)
     // =========================================================================
     function renderEnvio() {
-      const baseRates = { moto: 66, carro: 110, troca: 170 };
-      const dist = Number(state.envio.distanceKm) || 4.5;
-      const extraKm = Math.max(0, dist - 3.0);
-      const extraKmFee = Number((extraKm * 7.50).toFixed(2));
-      const baseFee = Number((baseRates[state.envio.unit] + extraKmFee).toFixed(2));
-      const maniobras = (state.envio.unit === 'troca' && state.envio.maniobras) ? 60 : 0;
-      const risk = state.envio.highRisk ? 10 : 0;
-      const total = baseFee + maniobras + risk;
-
+      const calc = computeEnvioTotals();
       const envioList = state.orders.filter(o => o.type === 'envio');
 
       return `
@@ -2069,13 +2153,12 @@
               </button>
             </div>
 
-            <div class="pt-1 space-y-1">
-              <div class="flex justify-between text-xs">
-                <span class="text-slate-300 font-bold">Distancia del envío</span>
-                <span class="text-emerald-400 font-black">${dist.toFixed(1)} km</span>
+            <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 flex items-center justify-between">
+              <div>
+                <div class="text-[11px] font-bold text-slate-200">Distancia automática</div>
+                <div class="text-[10px] text-slate-400">${calc.distCalc.reason}</div>
               </div>
-              <input type="range" min="1.5" max="15.0" step="0.5" value="${dist}"
-                oninput="state.envio.distanceKm=parseFloat(this.value); render()" class="w-full accent-emerald-500" />
+              <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-xs font-black">${calc.dist.toFixed(1)} km</span>
             </div>
 
             ${state.envio.unit === 'troca' ? `
@@ -2098,11 +2181,11 @@
           </div>
 
           <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2">
-            <input id="envio-origin" type="text" value="${state.envio.origin}" placeholder="Punto de recolección"
+            <input id="envio-origin" type="text" value="${state.envio.origin}" oninput="state.envio.origin=this.value; render()" placeholder="Punto de recolección"
               class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white" />
-            <input id="envio-dest" type="text" value="${state.envio.destination}" placeholder="Punto de entrega"
+            <input id="envio-dest" type="text" value="${state.envio.destination}" oninput="state.envio.destination=this.value; render()" placeholder="Punto de entrega"
               class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white" />
-            <input id="envio-desc" type="text" value="${state.envio.description}" placeholder="Descripción del paquete"
+            <input id="envio-desc" type="text" value="${state.envio.description}" oninput="state.envio.description=this.value" placeholder="Descripción del paquete"
               class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white" />
 
             <label class="flex items-start gap-2 bg-[#090d16] border border-slate-800 rounded-xl p-2.5 cursor-pointer">
@@ -2122,7 +2205,7 @@
           <div class="bg-[#111827] border border-emerald-500/40 rounded-2xl p-3.5 flex items-center justify-between">
             <div>
               <div class="text-xs text-slate-400">Total del envío</div>
-              <div class="text-lg font-black text-emerald-400">${formatMXN(total)}</div>
+              <div class="text-lg font-black text-emerald-400">${formatMXN(calc.total)}</div>
             </div>
             <button type="button" onclick="createEnvioOrder()"
               class="px-4 py-2.5 rounded-2xl bg-emerald-500 text-slate-950 text-xs font-black shadow-lg">
@@ -2152,32 +2235,45 @@
     }
 
     // =========================================================================
-    // PANTALLA 7: PANEL ADMINISTRATIVO / FINANZAS (RECUADRO DE AUDITORÍA POR REGLA)
+    // PANTALLA 7: PANEL ADMINISTRATIVO (2 PESTAÑAS + BARRITA DE ISR 0.5%–4.0%)
     // =========================================================================
     function renderAdmin() {
       const selectedOrder = state.orders.find(o => o.id === state.selectedAuditOrderId) || state.orders[0];
       const auditEcon = selectedOrder ? evaluateOrderEconomics(selectedOrder, false) : null;
 
-      let totalAppRevenue = 0;
+      let totalAppFromFood = 0;
+      let totalAppFromShipping = 0;
       let totalRestaurantPaid = 0;
       let totalDriverPaid = 0;
+      let totalClientPaid = 0;
       let countSmallTier = 0;
       let countMajorTier = 0;
 
       state.orders.forEach(o => {
         const ec = evaluateOrderEconomics(o, false);
-        totalAppRevenue += ec.appTotal;
+        totalAppFromFood += ec.appFoodAmount;
+        totalAppFromShipping += ec.appShippingShare;
         totalRestaurantPaid += ec.restaurantAmount;
         totalDriverPaid += ec.driverTotal;
+        totalClientPaid += ec.clientPaid;
         if (ec.isSmallFirstTierFood) countSmallTier += 1;
         else countMajorTier += 1;
       });
 
-      const fund15 = totalAppRevenue * 0.15;
-      const alexFund10 = totalAppRevenue * 0.10;
-      const turiFund5 = totalAppRevenue * 0.05;
-      const alexFree55 = totalAppRevenue * 0.55;
-      const turiFree30 = totalAppRevenue * 0.30;
+      const subscriptionsTotal = state.driver.quadPassActive ? Number(state.driver.quadPassFee || 400) : 0;
+      const totalAppRevenue = Number((totalAppFromFood + totalAppFromShipping + subscriptionsTotal).toFixed(2));
+      const grandTotalGross = Number((totalClientPaid + subscriptionsTotal).toFixed(2));
+
+      // Estimación de ISR configurable de 0.5% a 4.0% (sobre ingreso de plataforma)
+      const isrPct = Number(state.isrRatePct) || 0;
+      const estimatedIsr = Number((totalAppRevenue * (isrPct / 100)).toFixed(2));
+      const appAfterIsr = Number((totalAppRevenue - estimatedIsr).toFixed(2));
+
+      const fund15 = appAfterIsr * 0.15;
+      const alexFund10 = appAfterIsr * 0.10;
+      const turiFund5 = appAfterIsr * 0.05;
+      const alexFree55 = appAfterIsr * 0.55;
+      const turiFree30 = appAfterIsr * 0.30;
 
       return `
         <header class="px-4 pt-4 pb-3 flex items-center justify-between border-b border-purple-500/30 bg-[#0d1424] shrink-0">
@@ -2193,128 +2289,226 @@
           </button>
         </header>
 
+        <div class="px-4 pt-2.5 pb-2 bg-[#0b101d] border-b border-slate-800/80 grid grid-cols-2 gap-2 shrink-0">
+          <button type="button" onclick="state.adminTab='resumen'; render()"
+            class="py-2 rounded-xl text-xs font-black transition ${state.adminTab === 'resumen' ? 'bg-purple-500 text-slate-950' : 'bg-[#111827] text-slate-400 border border-slate-800'}">
+            1. Caja y Desglose
+          </button>
+          <button type="button" onclick="state.adminTab='auditoria'; render()"
+            class="py-2 rounded-xl text-xs font-black transition ${state.adminTab === 'auditoria' ? 'bg-purple-500 text-slate-950' : 'bg-[#111827] text-slate-400 border border-slate-800'}">
+            2. Auditoría por Orden
+          </button>
+        </div>
+
         <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar">
-          <div class="grid grid-cols-2 gap-2.5">
-            <div class="bg-[#111827] border border-purple-500/30 rounded-2xl p-3">
-              <div class="text-[10px] font-bold uppercase text-purple-300">Ingreso Plataforma</div>
-              <div class="text-base font-black text-white mt-1">${formatMXN(totalAppRevenue)}</div>
-              <div class="text-[10px] text-slate-400 mt-0.5">${state.orders.length} operaciones totales</div>
+          ${state.adminTab === 'resumen' ? `
+            <!-- Barra Principal Grande Arriba: Total General de Todo Completo -->
+            <div class="rounded-3xl bg-gradient-to-br from-purple-600/30 via-indigo-900/30 to-[#111827] border-2 border-purple-400/60 p-4 shadow-xl">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-purple-200">
+                Total General Cobrado (Caja Completa)
+              </div>
+              <div class="text-2xl font-black text-white mt-1">${formatMXN(grandTotalGross)}</div>
+              <div class="text-[11px] text-slate-300 mt-1">
+                Suma de órdenes cobradas (${formatMXN(totalClientPaid)}) + suscripciones (${formatMXN(subscriptionsTotal)})
+              </div>
             </div>
-            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3">
-              <div class="text-[10px] font-bold uppercase text-emerald-300">Dispersado a Terceros</div>
-              <div class="text-xs font-black text-amber-400 mt-1">Locales: ${formatMXN(totalRestaurantPaid)}</div>
-              <div class="text-xs font-black text-yellow-400">Choferes: ${formatMXN(totalDriverPaid)}</div>
-            </div>
-          </div>
 
-          ${selectedOrder && auditEcon ? `
-            <section class="rounded-3xl bg-gradient-to-b from-purple-950/40 to-[#111827] border-2 border-purple-500/60 p-3.5 space-y-2.5 shadow-xl">
-              <div class="flex items-center justify-between gap-2">
+            <!-- 4 Subdivisiones: Plataforma, Locales, Choferes y Suscripciones -->
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="bg-[#111827] border border-purple-500/35 rounded-2xl p-3">
+                <div class="text-[10px] font-bold uppercase text-purple-300">Ingreso Plataforma</div>
+                <div class="text-sm font-black text-white mt-1">${formatMXN(totalAppRevenue)}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Comisiones + suscripción</div>
+              </div>
+
+              <div class="bg-[#111827] border border-amber-500/35 rounded-2xl p-3">
+                <div class="text-[10px] font-bold uppercase text-amber-300">Ingreso Locales</div>
+                <div class="text-sm font-black text-amber-400 mt-1">${formatMXN(totalRestaurantPaid)}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">85% de comida</div>
+              </div>
+
+              <div class="bg-[#111827] border border-yellow-500/35 rounded-2xl p-3">
+                <div class="text-[10px] font-bold uppercase text-yellow-300">Ingreso Choferes</div>
+                <div class="text-sm font-black text-yellow-400 mt-1">${formatMXN(totalDriverPaid)}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">% envío + propinas/extras</div>
+              </div>
+
+              <div class="bg-[#111827] border border-emerald-500/35 rounded-2xl p-3">
+                <div class="text-[10px] font-bold uppercase text-emerald-300">Suscripciones</div>
+                <div class="text-sm font-black text-emerald-400 mt-1">${formatMXN(subscriptionsTotal)}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Pase Cuatrimestral ($400)</div>
+              </div>
+            </div>
+
+            <!-- Barrita Específica para Estimación de ISR (0.5% al 4.0%, incluye 3.5%) -->
+            <div class="bg-[#111827] border border-purple-500/40 rounded-2xl p-3.5 space-y-2.5 text-xs">
+              <div class="flex items-center justify-between">
                 <div>
-                  <span class="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-200 text-[9px] font-black uppercase">
-                    Auditoría por Regla Aplicada
-                  </span>
-                  <h3 class="text-xs font-black text-white mt-1">Desglose de Operación ${selectedOrder.id}</h3>
+                  <div class="font-extrabold text-white">Estimación de Impuestos (ISR)</div>
+                  <div class="text-[10px] text-slate-400">Ajuste de referencia antes de revisar con tu contador</div>
                 </div>
-                <select onchange="state.selectedAuditOrderId=this.value; render()"
-                  class="rounded-xl bg-[#090d16] border border-purple-500/40 px-2 py-1.5 text-xs font-bold text-purple-200 outline-none">
-                  ${state.orders.map(o => `<option value="${o.id}" ${o.id === selectedOrder.id ? 'selected' : ''}>${o.id}</option>`).join('')}
-                </select>
+                <span class="px-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-200 text-xs font-black">
+                  ${isrPct.toFixed(1)}%
+                </span>
               </div>
 
-              <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-2.5 space-y-1.5">
-                <div class="text-[10px] font-extrabold uppercase text-slate-400">Regla de tarifa y reparto aplicada</div>
-                <div class="text-xs font-black ${auditEcon.isSmallFirstTierFood ? 'text-emerald-400' : 'text-amber-300'}">
-                  ${auditEcon.ruleApplied}
-                </div>
-                <div class="flex flex-wrap gap-1 pt-1">
-                  <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
-                    Carga: ${selectedOrder.totalPoints} pts
-                  </span>
-                  <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
-                    Unidad: ${selectedOrder.unitAssigned}
-                  </span>
-                  <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
-                    Distancia: ${selectedOrder.distanceKm.toFixed(1)} km
-                  </span>
-                  <span class="px-2 py-0.5 rounded-lg ${auditEcon.hasQuadPass ? 'bg-yellow-500/20 text-yellow-300' : 'bg-slate-800 text-slate-400'} text-[10px] font-bold">
-                    Pase Cuatrimestral: ${auditEcon.hasQuadPass ? 'Activo' : 'No activo'}
-                  </span>
-                </div>
+              <input type="range" min="0.5" max="4.0" step="0.1" value="${isrPct}"
+                oninput="state.isrRatePct=parseFloat(this.value); render()"
+                class="w-full isr-range cursor-pointer" />
+
+              <div class="flex justify-between text-[10px] text-slate-500 font-semibold">
+                <button type="button" onclick="state.isrRatePct=0.5; render()" class="hover:text-purple-300">0.5%</button>
+                <button type="button" onclick="state.isrRatePct=2.0; render()" class="hover:text-purple-300">2.0%</button>
+                <button type="button" onclick="state.isrRatePct=3.5; render()" class="hover:text-purple-300">3.5%</button>
+                <button type="button" onclick="state.isrRatePct=4.0; render()" class="hover:text-purple-300">4.0%</button>
               </div>
 
-              <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-2.5 space-y-1.5 text-xs">
-                <div class="flex justify-between text-slate-400 pb-1.5 border-b border-slate-800">
-                  <span>Cobrado al cliente (Mercado Pago):</span>
-                  <strong class="text-white">${formatMXN(auditEcon.clientPaid)}</strong>
+              <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 space-y-1">
+                <div class="flex justify-between text-rose-300">
+                  <span>ISR estimado (${isrPct.toFixed(1)}% sobre ingreso app):</span>
+                  <strong>-${formatMXN(estimatedIsr)}</strong>
                 </div>
+                <div class="flex justify-between text-emerald-300 font-black pt-1 border-t border-slate-800">
+                  <span>Ingreso app neto estimado tras ISR:</span>
+                  <span>${formatMXN(appAfterIsr)}</span>
+                </div>
+              </div>
+              <div class="text-[10px] text-slate-500">
+                * Cálculo orientativo de control; la declaración y cálculo fiscal formal corresponden a tu contador.
+              </div>
+            </div>
 
-                ${selectedOrder.type === 'food' ? `
-                  <div class="flex justify-between text-amber-300">
-                    <span>Restaurante (85% comida):</span>
-                    <strong>${formatMXN(auditEcon.restaurantAmount)}</strong>
-                  </div>
-                ` : ''}
-
+            <!-- Origen de lo que le toca a la Aplicación ("De dónde salió lo de la plataforma") -->
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2 text-xs">
+              <div class="font-extrabold text-white">Origen del Ingreso de la Aplicación</div>
+              <div class="text-[10px] text-slate-400">Desglose de cuánto entró a la app desde cada rubro:</div>
+              <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+                <div class="flex justify-between text-amber-300">
+                  <span>• De los restaurantes (15% comida):</span>
+                  <strong>${formatMXN(totalAppFromFood)}</strong>
+                </div>
                 <div class="flex justify-between text-yellow-300">
-                  <span>Repartidor (${Math.round(auditEcon.driverShipPct * 100)}% envío + propina/extras):</span>
-                  <strong>${formatMXN(auditEcon.driverTotal)}</strong>
+                  <span>• De envíos / choferes (13%, 25% o 30%):</span>
+                  <strong>${formatMXN(totalAppFromShipping)}</strong>
                 </div>
-                <div class="text-[10px] text-slate-400 pl-2">
-                  • Envío (${Math.round(auditEcon.driverShipPct * 100)}% de ${formatMXN(selectedOrder.shippingFee)}): ${formatMXN(auditEcon.driverShippingShare)}
-                  · Propina 100%: ${formatMXN(selectedOrder.tip)}
-                  ${selectedOrder.riskBonus > 0 ? ` · Zona riesgo 100%: ${formatMXN(selectedOrder.riskBonus)}` : ''}
-                  ${selectedOrder.maniobrasFee > 0 ? ` · Maniobras 100%: ${formatMXN(selectedOrder.maniobrasFee)}` : ''}
+                <div class="flex justify-between text-emerald-300">
+                  <span>• De suscripciones (Pase Cuatrimestral):</span>
+                  <strong>${formatMXN(subscriptionsTotal)}</strong>
                 </div>
-
-                <div class="flex justify-between text-purple-300 pt-1.5 border-t border-slate-800 font-black">
-                  <span>Plataforma (${selectedOrder.type === 'food' ? '15% comida + ' : ''}${Math.round(auditEcon.appShipPct * 100)}% envío):</span>
-                  <span>${formatMXN(auditEcon.appTotal)}</span>
-                </div>
-                <div class="text-[10px] text-slate-400 pl-2">
-                  ${selectedOrder.type === 'food' ? `• 15% comida: ${formatMXN(auditEcon.appFoodAmount)} · ` : ''}
-                  • ${Math.round(auditEcon.appShipPct * 100)}% envío: ${formatMXN(auditEcon.appShippingShare)}
+                <div class="flex justify-between text-purple-300 font-black pt-1.5 border-t border-slate-800">
+                  <span>Total acumulado para la App:</span>
+                  <span>${formatMXN(totalAppRevenue)}</span>
                 </div>
               </div>
-            </section>
-          ` : ''}
-
-          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-1.5 text-xs">
-            <div class="font-extrabold text-white">Resumen de Cortes por Regla</div>
-            <div class="flex justify-between text-emerald-300">
-              <span>Pedidos chicos 1er escalón (87% / 13%):</span>
-              <strong>${countSmallTier} pedidos</strong>
             </div>
-            <div class="flex justify-between text-amber-300">
-              <span>Escalones mayores / distancia (70%/30% o 75%/25%):</span>
-              <strong>${countMajorTier} órdenes</strong>
-            </div>
-          </div>
 
-          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
-            <div class="font-extrabold text-white">Distribución Societaria sobre Ingreso Plataforma</div>
-            <div class="text-[10px] text-slate-400">15% Fondo crecimiento app (10% Pancho / 5% Turi) y reparto libre 65% Pancho / 35% Turi.</div>
-            <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 space-y-1">
-              <div class="flex justify-between text-emerald-400">
-                <span>Fondo crecimiento app 15% (Pancho ${formatMXN(alexFund10)} + Turi ${formatMXN(turiFund5)}):</span>
-                <strong>${formatMXN(fund15)}</strong>
+            <!-- Reparto Societario sobre Ingreso Plataforma (post-ISR estimado) -->
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2 text-xs">
+              <div class="font-extrabold text-white">Distribución Societaria (Post-ISR Estimado)</div>
+              <div class="text-[10px] text-slate-400">15% Fondo crecimiento app (10% Pancho / 5% Turi) y reparto libre 65% Pancho / 35% Turi.</div>
+              <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 space-y-1">
+                <div class="flex justify-between text-emerald-400">
+                  <span>Fondo crecimiento app 15% (Pancho ${formatMXN(alexFund10)} + Turi ${formatMXN(turiFund5)}):</span>
+                  <strong>${formatMXN(fund15)}</strong>
+                </div>
+                <div class="flex justify-between text-yellow-300">
+                  <span>Utilidad libre Pancho (55%):</span>
+                  <strong>${formatMXN(alexFree55)}</strong>
+                </div>
+                <div class="flex justify-between text-amber-300">
+                  <span>Utilidad libre Turi (30%):</span>
+                  <strong>${formatMXN(turiFree30)}</strong>
+                </div>
               </div>
-              <div class="flex justify-between text-yellow-300">
-                <span>Utilidad libre Pancho (55%):</span>
-                <strong>${formatMXN(alexFree55)}</strong>
+            </div>
+          ` : `
+            <!-- Pestaña 2: Auditoría por Orden -->
+            ${selectedOrder && auditEcon ? `
+              <section class="rounded-3xl bg-gradient-to-b from-purple-950/40 to-[#111827] border-2 border-purple-500/60 p-3.5 space-y-2.5 shadow-xl">
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <span class="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-200 text-[9px] font-black uppercase">
+                      Auditoría por Regla Aplicada
+                    </span>
+                    <h3 class="text-xs font-black text-white mt-1">Desglose de Operación ${selectedOrder.id}</h3>
+                  </div>
+                  <select onchange="state.selectedAuditOrderId=this.value; render()"
+                    class="rounded-xl bg-[#090d16] border border-purple-500/40 px-2 py-1.5 text-xs font-bold text-purple-200 outline-none">
+                    ${state.orders.map(o => `<option value="${o.id}" ${o.id === selectedOrder.id ? 'selected' : ''}>${o.id}</option>`).join('')}
+                  </select>
+                </div>
+
+                <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-2.5 space-y-1.5">
+                  <div class="text-[10px] font-extrabold uppercase text-slate-400">Regla de tarifa y reparto aplicada</div>
+                  <div class="text-xs font-black ${auditEcon.isSmallFirstTierFood ? 'text-emerald-400' : 'text-amber-300'}">
+                    ${auditEcon.ruleApplied}
+                  </div>
+                  <div class="flex flex-wrap gap-1 pt-1">
+                    <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
+                      Carga: ${selectedOrder.totalPoints} pts
+                    </span>
+                    <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
+                      Unidad: ${selectedOrder.unitAssigned}
+                    </span>
+                    <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
+                      Distancia: ${selectedOrder.distanceKm.toFixed(1)} km
+                    </span>
+                    <span class="px-2 py-0.5 rounded-lg ${auditEcon.hasQuadPass ? 'bg-yellow-500/20 text-yellow-300' : 'bg-slate-800 text-slate-400'} text-[10px] font-bold">
+                      Pase Cuatrimestral: ${auditEcon.hasQuadPass ? 'Activo' : 'No activo'}
+                    </span>
+                  </div>
+                </div>
+
+                <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-2.5 space-y-1.5 text-xs">
+                  <div class="flex justify-between text-slate-400 pb-1.5 border-b border-slate-800">
+                    <span>Cobrado al cliente (Mercado Pago):</span>
+                    <strong class="text-white">${formatMXN(auditEcon.clientPaid)}</strong>
+                  </div>
+
+                  ${selectedOrder.type === 'food' ? `
+                    <div class="flex justify-between text-amber-300">
+                      <span>Restaurante (85% comida):</span>
+                      <strong>${formatMXN(auditEcon.restaurantAmount)}</strong>
+                    </div>
+                  ` : ''}
+
+                  <div class="flex justify-between text-yellow-300">
+                    <span>Repartidor (${Math.round(auditEcon.driverShipPct * 100)}% envío + propina/extras):</span>
+                    <strong>${formatMXN(auditEcon.driverTotal)}</strong>
+                  </div>
+                  <div class="text-[10px] text-slate-400 pl-2">
+                    • Envío (${Math.round(auditEcon.driverShipPct * 100)}% de ${formatMXN(selectedOrder.shippingFee)}): ${formatMXN(auditEcon.driverShippingShare)}
+                    · Propina 100%: ${formatMXN(selectedOrder.tip)}
+                    ${selectedOrder.riskBonus > 0 ? ` · Zona riesgo 100%: ${formatMXN(selectedOrder.riskBonus)}` : ''}
+                    ${selectedOrder.maniobrasFee > 0 ? ` · Maniobras 100%: ${formatMXN(selectedOrder.maniobrasFee)}` : ''}
+                  </div>
+
+                  <div class="flex justify-between text-purple-300 pt-1.5 border-t border-slate-800 font-black">
+                    <span>Plataforma (${selectedOrder.type === 'food' ? '15% comida + ' : ''}${Math.round(auditEcon.appShipPct * 100)}% envío):</span>
+                    <span>${formatMXN(auditEcon.appTotal)}</span>
+                  </div>
+                </div>
+              </section>
+            ` : ''}
+
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-1.5 text-xs">
+              <div class="font-extrabold text-white">Resumen de Cortes por Regla</div>
+              <div class="flex justify-between text-emerald-300">
+                <span>Pedidos chicos 1er escalón (87% / 13%):</span>
+                <strong>${countSmallTier} pedidos</strong>
               </div>
               <div class="flex justify-between text-amber-300">
-                <span>Utilidad libre Turi (30%):</span>
-                <strong>${formatMXN(turiFree30)}</strong>
+                <span>Escalones mayores / distancia (70%/30% o 75%/25%):</span>
+                <strong>${countMajorTier} órdenes</strong>
               </div>
             </div>
-          </div>
+          `}
         </main>
       `;
     }
 
     // =========================================================================
-    // MOTOR DE RENDERIZADO
+    // MOTOR DE RENDERIZADO + RESPALDO LOCAL SIN CONEXIÓN
     // =========================================================================
     function render() {
       const app = document.getElementById('app');
@@ -2329,7 +2523,21 @@
       else if (state.view === 'admin') app.innerHTML = renderAdmin();
     }
 
+    window.addEventListener('offline', () => {
+      notify('Sin conexión de internet: usando respaldo local y tarifa segura', 'amber');
+    });
+
+    window.addEventListener('online', () => {
+      notify('Conexión restablecida · Sincronizando datos', 'emerald');
+    });
+
     window.onload = function () {
+      const backupOrders = loadLocalBackupOrders();
+      if (backupOrders) {
+        const byId = new Map(state.orders.map(o => [o.id, o]));
+        backupOrders.forEach(o => byId.set(o.id, { ...byId.get(o.id), ...o }));
+        state.orders = Array.from(byId.values());
+      }
       if (window.history && typeof window.history.replaceState === 'function') {
         try {
           window.history.replaceState({ ejrzNav: getNavSnapshot() }, '', '');
@@ -2391,7 +2599,6 @@
           return { id: d.id, ...clean };
         });
 
-        // Dispara notificación en barra cuando entra pedido nuevo o cambian estados clave
         remoteOrders.forEach((ro) => {
           const prev = prevMap.get(ro.id);
           if (!prev && ro.status === 'preparando') {
@@ -2411,11 +2618,12 @@
 
         state.isRemoteSync = true;
         state.orders = Array.from(byId.values());
+        saveLocalBackupOrders();
         render();
         state.isRemoteSync = false;
       },
       (error) => {
-        console.warn("Escucha de Firestore en espera:", error);
+        console.warn("Respaldo local activo (escucha Firestore en espera):", error);
       }
     );
   </script>
