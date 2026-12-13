@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>EnvíoJRZ &amp; El Honesto Food — Ciudad Juárez</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -67,11 +69,16 @@
     .radar-pulse {
       animation: pulseDot 1.8s infinite ease-in-out;
     }
+    #client-live-map {
+      width: 100%;
+      height: 170px;
+      border-radius: 16px;
+      z-index: 1;
+    }
   </style>
 </head>
 <body>
 
-  <!-- Contenedor Móvil Centrado, Compacto y Separado de la Barra Superior -->
   <div class="app-shell">
     <div id="toast-container" class="absolute top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] pointer-events-none flex flex-col gap-2"></div>
     <div id="app" class="flex-1 flex flex-col min-h-0 overflow-hidden"></div>
@@ -84,7 +91,7 @@
     const state = {
       view: 'home', // 'home' | 'login' | 'food' | 'restaurant' | 'driver' | 'envio' | 'admin'
       adminTab: 'resumen', // 'resumen' | 'auditoria'
-      isrRatePct: 2.0, // Configurable de 0.5% a 4.0% (incluye 3.5%)
+      isrRatePct: 2.0,
       navHistory: [],
       burgerTaps: 0,
       burgerTimer: null,
@@ -94,7 +101,13 @@
       pushGranted: false,
       adminEmail: 'contacto@enviojrz.mx',
 
-      // Autenticación por rol (1 perfil de muestra por rol)
+      // Rastreo en vivo: visible 8 segundos cada 60 segundos (1 minuto)
+      mapWindowOpen: true,
+      mapSecondsLeft: 8,
+      mapCycleSecondsLeft: 60,
+      driverGpsWatchId: null,
+      driverGpsIntervalId: null,
+
       authGateRole: 'cliente',
       authTab: 'login',
       clientAuthenticated: false,
@@ -135,7 +148,6 @@
         externalResponsibilityAccepted: false
       },
 
-      // Estado El Honesto Food (Cliente)
       foodSubView: 'feed', // 'feed' | 'store' | 'checkout' | 'tracking'
       foodCategory: 'Todos',
       foodSearch: '',
@@ -146,7 +158,6 @@
       paymentCard: 'Mercado Pago · Tarjeta Digital •••• 4829',
       activeOrderId: 'ORD-4912',
 
-      // Catálogo de Restaurantes Locales en Ciudad Juárez (con coordenadas de corredor)
       stores: [
         {
           id: 'st1',
@@ -155,7 +166,7 @@
           rating: '4.9',
           eta: '20-30 min',
           corridor: 'Pronaf / Av. Tecnológico',
-          coords: { x: 34, y: 32 },
+          coords: { x: 34, y: 32, lat: 31.7495, lng: -106.4530 },
           mapX: 34,
           mapY: 32,
           gradient: 'from-amber-600 via-orange-600 to-red-800',
@@ -175,7 +186,7 @@
           rating: '4.9',
           eta: '20-30 min',
           corridor: 'Av. de las Torres / Zaragoza',
-          coords: { x: 74, y: 64 },
+          coords: { x: 74, y: 64, lat: 31.6820, lng: -106.3850 },
           mapX: 74,
           mapY: 64,
           gradient: 'from-red-600 via-rose-700 to-slate-900',
@@ -194,7 +205,7 @@
           rating: '4.8',
           eta: '25-35 min',
           corridor: 'Blvd. Gómez Morín',
-          coords: { x: 56, y: 44 },
+          coords: { x: 56, y: 44, lat: 31.7340, lng: -106.4210 },
           mapX: 56,
           mapY: 44,
           gradient: 'from-cyan-600 via-teal-700 to-emerald-900',
@@ -213,7 +224,7 @@
           rating: '4.8',
           eta: '20-30 min',
           corridor: 'Campos Elíseos / Tomás Fernández',
-          coords: { x: 62, y: 24 },
+          coords: { x: 62, y: 24, lat: 31.7560, lng: -106.4090 },
           mapX: 62,
           mapY: 24,
           gradient: 'from-yellow-600 via-amber-700 to-stone-900',
@@ -228,7 +239,6 @@
 
       cart: [],
 
-      // Repartidor (Pase Cuatrimestral $400 MXN aplicado como suscripción activa)
       driver: {
         name: 'Carlos Méndez · Unidad #104',
         online: true,
@@ -236,10 +246,11 @@
         quadPassFee: 400.00,
         batchFilter: 'caliente',
         walletToday: 584.60,
-        radarStoreId: 'st1'
+        radarStoreId: 'st1',
+        currentLat: 31.7495,
+        currentLng: -106.4530
       },
 
-      // EnvíoJRZ (distancia calculada automáticamente desde origen a destino)
       envio: {
         unit: 'moto',
         maniobras: false,
@@ -270,11 +281,13 @@
           maniobrasFee: 0.00,
           pin: '4829',
           status: 'preparando',
+          acceptedByDriver: false,
           readyForPickup: false,
           tripStarted: false,
           tripStartedAt: '',
           driverArriving: false,
           driverArrivingAt: '',
+          driverLocation: { lat: 31.7495, lng: -106.4530, updatedAt: '10:30' },
           quadPassAtOrder: true,
           messages: [
             { sender: 'Cliente', text: 'Hola, es casa color arena frente al parque.', time: '14:12' }
@@ -289,19 +302,26 @@
     // CALCULADORA AUTOMÁTICA DE DIRECCIÓN EN CD. JUÁREZ + SEGURO DE CONEXIÓN
     // =========================================================================
     const JUAREZ_ZONES = [
-      { keys: ['pronaf', 'tecnologico', 'tecnológico', 'pemex', 'consulado'], x: 34, y: 32, zone: 'Pronaf / Tecnológico' },
-      { keys: ['gomez morin', 'gómez morín', 'campestre', 'campos eliseos', 'campos elíseos', 'tomas fernandez', 'tomás fernández'], x: 58, y: 28, zone: 'Gómez Morín / Campestre' },
-      { keys: ['las torres', 'torres', 'zaragoza', 'clouthier', 'nava', 'juarez porvenir'], x: 74, y: 64, zone: 'Las Torres / Zaragoza' },
-      { keys: ['centro', 'catedral', '16 de septiembre', 'juárez centro', 'juarez centro'], x: 38, y: 54, zone: 'Centro Histórico' },
-      { keys: ['anapra', 'poniente', 'puerto de anapra'], x: 16, y: 46, zone: 'Poniente / Anapra' },
-      { keys: ['aztecas', 'nuevo hipodromo', 'nuevo hipódromo', 'insurgentes', 'eje vial'], x: 44, y: 68, zone: 'Aztecas / Eje Vial' },
-      { keys: ['misiones', 'jarudo', 'valle del sol', 'parajes'], x: 78, y: 42, zone: 'Valle del Sol / Misiones' }
+      { keys: ['pronaf', 'tecnologico', 'tecnológico', 'pemex', 'consulado'], x: 34, y: 32, lat: 31.7495, lng: -106.4530, zone: 'Pronaf / Tecnológico' },
+      { keys: ['gomez morin', 'gómez morín', 'campestre', 'campos eliseos', 'campos elíseos', 'tomas fernandez', 'tomás fernández'], x: 58, y: 28, lat: 31.7460, lng: -106.4150, zone: 'Gómez Morín / Campestre' },
+      { keys: ['las torres', 'torres', 'zaragoza', 'clouthier', 'nava', 'juarez porvenir'], x: 74, y: 64, lat: 31.6820, lng: -106.3850, zone: 'Las Torres / Zaragoza' },
+      { keys: ['centro', 'catedral', '16 de septiembre', 'juárez centro', 'juarez centro'], x: 38, y: 54, lat: 31.7370, lng: -106.4870, zone: 'Centro Histórico' },
+      { keys: ['anapra', 'poniente', 'puerto de anapra'], x: 16, y: 46, lat: 31.7680, lng: -106.5480, zone: 'Poniente / Anapra' },
+      { keys: ['aztecas', 'nuevo hipodromo', 'nuevo hipódromo', 'insurgentes', 'eje vial'], x: 44, y: 68, lat: 31.7120, lng: -106.4620, zone: 'Aztecas / Eje Vial' },
+      { keys: ['misiones', 'jarudo', 'valle del sol', 'parajes'], x: 78, y: 42, lat: 31.7150, lng: -106.3650, zone: 'Valle del Sol / Misiones' }
     ];
 
-    function locateJuarezAddress(addressText, fallbackCoords = { x: 48, y: 52 }) {
+    function locateJuarezAddress(addressText, fallbackCoords = { x: 48, y: 52, lat: 31.7370, lng: -106.4530 }) {
       const text = (addressText || '').trim().toLowerCase();
       if (!text || text.length < 6) {
-        return { x: fallbackCoords.x, y: fallbackCoords.y, zone: 'Respaldo de seguridad (dirección corta)', usedFallback: true };
+        return {
+          x: fallbackCoords.x,
+          y: fallbackCoords.y,
+          lat: fallbackCoords.lat || 31.7370,
+          lng: fallbackCoords.lng || -106.4530,
+          zone: 'Respaldo de seguridad (dirección corta)',
+          usedFallback: true
+        };
       }
       for (const z of JUAREZ_ZONES) {
         if (z.keys.some(k => text.includes(k))) {
@@ -310,6 +330,8 @@
           return {
             x: Math.max(8, Math.min(92, z.x + jitterX)),
             y: Math.max(8, Math.min(92, z.y + jitterY)),
+            lat: Number((z.lat + jitterY * 0.0015).toFixed(5)),
+            lng: Number((z.lng + jitterX * 0.0015).toFixed(5)),
             zone: z.zone,
             usedFallback: false
           };
@@ -320,6 +342,8 @@
       return {
         x: 22 + (hash % 58),
         y: 22 + ((hash * 7) % 58),
+        lat: Number((31.70 + (hash % 65) * 0.001).toFixed(5)),
+        lng: Number((-106.49 + ((hash * 7) % 110) * 0.001).toFixed(5)),
         zone: 'Sector Cd. Juárez',
         usedFallback: false
       };
@@ -360,6 +384,160 @@
       }
       return state.session.address.trim() || 'Av. Tecnológico 4520, Pronaf, Cd. Juárez';
     }
+
+    // =========================================================================
+    // RASTREO REAL DEL REPARTIDOR + VENTANA DE MAPA DE 8 SEG CADA MINUTO
+    // =========================================================================
+    let clientLeafletMap = null;
+    let clientDriverMarker = null;
+    let clientDestMarker = null;
+
+    function updateOrderDriverLocation(order, lat, lng) {
+      if (!order) return;
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      order.driverLocation = {
+        lat: Number(Number(lat).toFixed(5)),
+        lng: Number(Number(lng).toFixed(5)),
+        updatedAt: now
+      };
+      state.driver.currentLat = order.driverLocation.lat;
+      state.driver.currentLng = order.driverLocation.lng;
+      syncOrderToCloud(order);
+    }
+
+    function publishDriverRealLocationOnce() {
+      const activeRoutes = state.orders.filter(o => o.status === 'en_ruta');
+      if (activeRoutes.length === 0) return;
+
+      const primary = activeRoutes[0];
+      const destPt = locateJuarezAddress(primary.address, { lat: 31.7370, lng: -106.4530 });
+      const curLat = primary.driverLocation?.lat || state.driver.currentLat || 31.7495;
+      const curLng = primary.driverLocation?.lng || state.driver.currentLng || -106.4530;
+
+      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            activeRoutes.forEach(o => updateOrderDriverLocation(o, pos.coords.latitude, pos.coords.longitude));
+            if (state.view === 'food' && state.foodSubView === 'tracking' && state.mapWindowOpen) {
+              mountClientLiveMap();
+            }
+          },
+          () => {
+            const nextLat = curLat + (destPt.lat - curLat) * 0.18;
+            const nextLng = curLng + (destPt.lng - curLng) * 0.18;
+            activeRoutes.forEach(o => updateOrderDriverLocation(o, nextLat, nextLng));
+            if (state.view === 'food' && state.foodSubView === 'tracking' && state.mapWindowOpen) {
+              mountClientLiveMap();
+            }
+          },
+          { enableHighAccuracy: true, timeout: 5000, maximumAge: 5000 }
+        );
+      } else {
+        const nextLat = curLat + (destPt.lat - curLat) * 0.18;
+        const nextLng = curLng + (destPt.lng - curLng) * 0.18;
+        activeRoutes.forEach(o => updateOrderDriverLocation(o, nextLat, nextLng));
+      }
+    }
+
+    function startDriverLocationBroadcast() {
+      stopDriverLocationBroadcast();
+      publishDriverRealLocationOnce();
+      state.driverGpsIntervalId = setInterval(() => {
+        publishDriverRealLocationOnce();
+      }, 15000);
+    }
+
+    function stopDriverLocationBroadcast() {
+      if (state.driverGpsIntervalId) {
+        clearInterval(state.driverGpsIntervalId);
+        state.driverGpsIntervalId = null;
+      }
+    }
+
+    function mountClientLiveMap() {
+      const container = document.getElementById('client-live-map');
+      if (!container || typeof L === 'undefined') return;
+
+      const order = state.orders.find(o => o.id === state.activeOrderId) || state.orders.find(o => o.type === 'food');
+      if (!order) return;
+
+      const destPt = locateJuarezAddress(order.address, { lat: 31.7370, lng: -106.4530 });
+      const dLat = order.driverLocation?.lat || destPt.lat + 0.008;
+      const dLng = order.driverLocation?.lng || destPt.lng - 0.008;
+
+      if (clientLeafletMap) {
+        clientLeafletMap.remove();
+        clientLeafletMap = null;
+      }
+
+      clientLeafletMap = L.map('client-live-map', { zoomControl: false, attributionControl: false }).setView([dLat, dLng], 14);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(clientLeafletMap);
+
+      clientDriverMarker = L.circleMarker([dLat, dLng], {
+        radius: 8,
+        fillColor: '#f59e0b',
+        color: '#090d16',
+        weight: 2.5,
+        opacity: 1,
+        fillOpacity: 0.95
+      }).addTo(clientLeafletMap).bindPopup('Repartidor (ubicación real)');
+
+      clientDestMarker = L.circleMarker([destPt.lat, destPt.lng], {
+        radius: 7,
+        fillColor: '#10b981',
+        color: '#090d16',
+        weight: 2,
+        opacity: 1,
+        fillOpacity: 0.95
+      }).addTo(clientLeafletMap).bindPopup('Tu entrega');
+
+      const bounds = L.latLngBounds([[dLat, dLng], [destPt.lat, destPt.lng]]);
+      clientLeafletMap.fitBounds(bounds, { padding: [22, 22], maxZoom: 15 });
+    }
+
+    function triggerMapWindowNow() {
+      state.mapWindowOpen = true;
+      state.mapSecondsLeft = 8;
+      state.mapCycleSecondsLeft = 60;
+      publishDriverRealLocationOnce();
+      render();
+      setTimeout(mountClientLiveMap, 40);
+    }
+
+    // Ciclo de 8 segundos visible cada 60 segundos (1 minuto)
+    setInterval(() => {
+      const trackingActive = state.view === 'food' && state.foodSubView === 'tracking';
+      if (state.mapWindowOpen) {
+        state.mapSecondsLeft -= 1;
+        if (state.mapSecondsLeft <= 0) {
+          state.mapWindowOpen = false;
+          state.mapCycleSecondsLeft = 60;
+          if (clientLeafletMap) {
+            clientLeafletMap.remove();
+            clientLeafletMap = null;
+          }
+          if (trackingActive) render();
+        } else if (trackingActive) {
+          const badge = document.getElementById('map-8s-counter');
+          if (badge) badge.textContent = `Visible ${state.mapSecondsLeft}s`;
+        }
+      } else {
+        state.mapCycleSecondsLeft -= 1;
+        if (state.mapCycleSecondsLeft <= 0) {
+          state.mapWindowOpen = true;
+          state.mapSecondsLeft = 8;
+          state.mapCycleSecondsLeft = 60;
+          publishDriverRealLocationOnce();
+          if (trackingActive) {
+            render();
+            setTimeout(mountClientLiveMap, 40);
+          }
+        } else if (trackingActive) {
+          const waitBadge = document.getElementById('map-60s-counter');
+          if (waitBadge) waitBadge.textContent = `Próximo pulso en ${state.mapCycleSecondsLeft}s`;
+        }
+      }
+    }, 1000);
 
     // =========================================================================
     // HISTORIAL DE NAVEGACIÓN (FLECHA INTERNA ← Y FLECHA ATRÁS DEL CELULAR)
@@ -488,8 +666,8 @@
       notify(`${title}: ${body}`, 'emerald');
       playNotificationChime();
       try {
-        const ok = await requestPushPermission();
-        if (!ok) return;
+        if (!('Notification' in window)) return;
+        if (Notification.permission !== 'granted') return;
 
         const notifOptions = {
           body,
@@ -499,10 +677,11 @@
         };
 
         if ('serviceWorker' in navigator) {
-          const reg = await navigator.serviceWorker.getRegistration('/firebase-messaging-sw.js')
-            || await navigator.serviceWorker.ready;
-          if (reg && typeof reg.showNotification === 'function') {
-            await reg.showNotification(title, notifOptions);
+          const regs = await navigator.serviceWorker.getRegistrations();
+          const swReg = regs.find(r => r.active && r.active.scriptURL.includes('firebase-messaging-sw.js'))
+            || regs[0];
+          if (swReg && swReg.active && typeof swReg.showNotification === 'function') {
+            await swReg.showNotification(title, notifOptions);
             return;
           }
         }
@@ -556,7 +735,7 @@
         try {
           await window.fbGuardarPedido(order);
         } catch (err) {
-          console.warn('Respaldo local activo (sin conexión o permisos):', err);
+          console.warn('Respaldo local activo:', err);
         }
       }
     }
@@ -733,6 +912,7 @@
     }
 
     function navigate(viewName) {
+      requestPushPermission();
       if (viewName === 'food' && !state.clientAuthenticated) {
         pushNavState({ view: 'login', authGateRole: 'cliente', authTab: 'login' });
         return;
@@ -742,12 +922,8 @@
         return;
       }
       if (viewName === 'food') {
-        requestPushPermission();
         pushNavState({ view: 'food', foodSubView: 'feed' });
         return;
-      }
-      if (viewName === 'driver') {
-        requestPushPermission();
       }
       pushNavState({ view: viewName });
     }
@@ -935,11 +1111,13 @@
         finalAddress = ext;
       }
 
+      const store = state.stores.find(s => s.id === state.cart[0].storeId) || state.stores[0];
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const pin = String(Math.floor(1000 + Math.random() * 9000));
       const newOrder = {
         id: 'ORD-' + Math.floor(1000 + Math.random() * 9000),
         type: 'food',
-        storeName: state.cart[0].storeName,
+        storeName: store.name,
         summary: state.cart.map(c => `${c.qty}x ${c.name}`).join(' + '),
         address: finalAddress,
         externalResponsibility: Boolean(state.session.useExternalAddress),
@@ -954,11 +1132,17 @@
         maniobrasFee: 0,
         pin,
         status: 'preparando',
+        acceptedByDriver: false,
         readyForPickup: false,
         tripStarted: false,
         tripStartedAt: '',
         driverArriving: false,
         driverArrivingAt: '',
+        driverLocation: {
+          lat: store.coords?.lat || 31.7495,
+          lng: store.coords?.lng || -106.4530,
+          updatedAt: now
+        },
         quadPassAtOrder: state.driver.quadPassActive,
         messages: []
       };
@@ -967,9 +1151,15 @@
       state.activeOrderId = newOrder.id;
       state.selectedAuditOrderId = newOrder.id;
       state.cart = [];
+      state.mapWindowOpen = true;
+      state.mapSecondsLeft = 8;
+      state.mapCycleSecondsLeft = 60;
       requestPushPermission();
       syncOrderToCloud(newOrder);
-      notify(`Pago con Mercado Pago aprobado · PIN de entrega: ${pin}`, 'emerald');
+      sendSystemBarNotification(
+        `EnvíoJRZ · ¡Nuevo pedido (${newOrder.id})!`,
+        `${newOrder.storeName} · ${newOrder.unitAssigned} · ${newOrder.distanceKm.toFixed(1)} km`
+      );
       pushNavState({ view: 'food', foodSubView: 'tracking' });
     }
 
@@ -1007,17 +1197,34 @@
         return;
       }
 
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       order.status = 'en_ruta';
+      order.acceptedByDriver = true;
       order.tripStarted = false;
       order.quadPassAtOrder = state.driver.quadPassActive;
+      if (!order.driverLocation) {
+        order.driverLocation = {
+          lat: state.driver.currentLat || 31.7495,
+          lng: state.driver.currentLng || -106.4530,
+          updatedAt: now
+        };
+      }
+      if (!Array.isArray(order.messages)) order.messages = [];
+      order.messages.push({
+        sender: 'Repartidor',
+        text: `✅ Tu orden ${order.id} fue aceptada por ${state.driver.name} (${now}).`,
+        time: now
+      });
+
       const cleanAddr = extractCleanAddress(order.address);
       if (navigator.clipboard && navigator.clipboard.writeText && cleanAddr) {
         navigator.clipboard.writeText(cleanAddr).catch(() => {});
       }
+      startDriverLocationBroadcast();
       syncOrderToCloud(order);
       sendSystemBarNotification(
-        `EnvíoJRZ · Pedido ${order.id} aceptado (PIN ${order.pin})`,
-        `Destino listo para pegar en tu mapa: ${cleanAddr}`
+        `EnvíoJRZ · Orden aceptada (${order.id})`,
+        `Tu pedido fue aceptado por ${state.driver.name}. PIN: ${order.pin}`
       );
       render();
     }
@@ -1038,6 +1245,7 @@
       if (navigator.clipboard && navigator.clipboard.writeText && cleanAddr) {
         navigator.clipboard.writeText(cleanAddr).catch(() => {});
       }
+      publishDriverRealLocationOnce();
       syncOrderToCloud(order);
       sendSystemBarNotification(
         `EnvíoJRZ · Viaje iniciado (${order.id}) · PIN ${order.pin}`,
@@ -1058,6 +1266,7 @@
         text: `📍 Ya mero llego a tu ubicación (${now}).`,
         time: now
       });
+      publishDriverRealLocationOnce();
       syncOrderToCloud(order);
       sendSystemBarNotification(
         `EnvíoJRZ · ¡Ya mero llega! (${order.id}) · PIN ${order.pin}`,
@@ -1076,6 +1285,10 @@
       order.messages.push({ sender: senderLabel, text, time: now });
       if (inputEl) inputEl.value = '';
       syncOrderToCloud(order);
+      sendSystemBarNotification(
+        `EnvíoJRZ · Nuevo mensaje (${order.id})`,
+        `${senderLabel}: ${text}`
+      );
       render();
     }
 
@@ -1112,6 +1325,8 @@
         return;
       }
 
+      const originPt = locateJuarezAddress(origin, { lat: 31.7495, lng: -106.4530 });
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const pin = String(Math.floor(1000 + Math.random() * 9000));
 
       const newEnvio = {
@@ -1132,11 +1347,13 @@
         maniobrasFee: calc.maniobras,
         pin,
         status: 'preparando',
+        acceptedByDriver: false,
         readyForPickup: true,
         tripStarted: false,
         tripStartedAt: '',
         driverArriving: false,
         driverArrivingAt: '',
+        driverLocation: { lat: originPt.lat, lng: originPt.lng, updatedAt: now },
         quadPassAtOrder: state.driver.quadPassActive,
         messages: []
       };
@@ -1144,7 +1361,10 @@
       state.orders.unshift(newEnvio);
       state.selectedAuditOrderId = newEnvio.id;
       syncOrderToCloud(newEnvio);
-      notify(`Envío registrado vía Mercado Pago · PIN de entrega: ${pin}`, 'emerald');
+      sendSystemBarNotification(
+        `EnvíoJRZ · ¡Nuevo envío (${newEnvio.id})!`,
+        `${newEnvio.summary} · ${newEnvio.distanceKm.toFixed(1)} km`
+      );
       render();
     }
 
@@ -1156,7 +1376,6 @@
       return `
         <header class="px-4 pt-4 pb-3.5 flex items-center justify-between border-b border-slate-800/80 bg-[#0d1424] shrink-0">
           <div class="flex items-center gap-2.5">
-            <!-- Logotipo hamburguesita (7 clics silenciosos abren Administración) -->
             <button type="button" onclick="handleBurgerLogoTap()" aria-label="EnvíoJRZ y El Honesto Food"
               class="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-500 to-emerald-500 p-[2px] shadow-lg shadow-amber-500/15 active:scale-95 transition">
               <div class="w-full h-full rounded-[14px] bg-[#0b1120] flex items-center justify-center">
@@ -1190,7 +1409,7 @@
             ${showPermBanner ? `
               <button type="button" onclick="enableSystemNotificationsManually()"
                 class="w-full rounded-2xl bg-sky-500/15 border border-sky-400/50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition">
-                <span class="text-[11px] font-bold text-sky-200">🔔 Activa notificaciones de Google para recibir pedidos, mensajes y entregas</span>
+                <span class="text-[11px] font-bold text-sky-200">🔔 Toca aquí y pon Permitir en Google para recibir alertas fuera de la app</span>
                 <span class="px-2.5 py-1 rounded-xl bg-sky-400 text-slate-950 text-[10px] font-black shrink-0">Activar</span>
               </button>
             ` : ''}
@@ -1451,7 +1670,7 @@
     }
 
     // =========================================================================
-    // PANTALLA 3: EL HONESTO FOOD (DISTANCIA AUTOMÁTICA POR DIRECCIÓN)
+    // PANTALLA 3: EL HONESTO FOOD (SEGUIMIENTO + MAPA REAL 8 SEG CADA MINUTO)
     // =========================================================================
     function renderFood() {
       const totals = computeCartTotals();
@@ -1461,6 +1680,8 @@
       if (state.foodSubView === 'tracking') {
         const order = state.orders.find(o => o.id === state.activeOrderId) || state.orders.find(o => o.type === 'food');
         const messages = Array.isArray(order?.messages) ? order.messages : [];
+        const loc = order?.driverLocation;
+
         return `
           <header class="px-4 pt-4 pb-3 flex items-center justify-between border-b border-slate-800 bg-[#0d1424] shrink-0">
             <button type="button" onclick="goBack()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
@@ -1485,9 +1706,14 @@
               <div class="rounded-2xl bg-sky-500/20 border-2 border-sky-400 p-3 flex items-center gap-3">
                 <span class="text-xl">🛵</span>
                 <div>
-                  <div class="text-xs font-black text-sky-300 uppercase">¡Viaje iniciado! Tu pedido ya va en camino (${order.tripStartedAt})</div>
+                  <div class="text-xs font-black text-sky-300 uppercase">¡Orden aceptada y en viaje! (${order.tripStartedAt})</div>
                   <div class="text-[11px] text-slate-200 mt-0.5">El repartidor ya recogió tu pedido y se dirige a tu domicilio.</div>
                 </div>
+              </div>
+            ` : (order.acceptedByDriver || order.status === 'en_ruta') && order.status !== 'entregado' ? `
+              <div class="rounded-2xl bg-emerald-500/20 border border-emerald-400/70 p-3 flex items-center gap-2.5">
+                <span class="text-lg">✅</span>
+                <div class="text-xs font-bold text-emerald-200">¡Orden aceptada! Tu repartidor ya tomó el pedido y se prepara para salir.</div>
               </div>
             ` : ''}
 
@@ -1497,6 +1723,39 @@
                 <div class="text-xs font-bold text-amber-200">¡Tu pedido ya está listo para recolección en ${order.storeName}!</div>
               </div>
             ` : ''}
+
+            <!-- MAPA EN TIEMPO REAL: VISIBLE 8 SEGUNDOS CADA 60 SEGUNDOS (1 MINUTO) -->
+            <div class="bg-[#111827] border border-sky-500/40 rounded-3xl p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-[10px] font-extrabold uppercase text-sky-400">Ubicación Real · Pulso 8s cada 1 min</div>
+                  <div class="text-xs font-black text-white">Mapa de tu pedido</div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  ${state.mapWindowOpen
+                    ? `<span id="map-8s-counter" class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black">Visible ${state.mapSecondsLeft}s</span>`
+                    : `<span id="map-60s-counter" class="px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-bold">Próximo pulso en ${state.mapCycleSecondsLeft}s</span>`
+                  }
+                  <button type="button" onclick="triggerMapWindowNow()"
+                    class="px-2 py-1 rounded-xl bg-sky-500 text-slate-950 text-[10px] font-black">
+                    Ver 8s
+                  </button>
+                </div>
+              </div>
+
+              ${state.mapWindowOpen ? `
+                <div id="client-live-map" class="border border-slate-700"></div>
+                <div class="flex items-center justify-between text-[10px] text-slate-400 px-0.5">
+                  <span>GPS: ${loc ? `${loc.lat}, ${loc.lng}` : 'Esperando señal GPS'}</span>
+                  <span>Act.: ${loc?.updatedAt || 'Ahora'}</span>
+                </div>
+              ` : `
+                <div class="h-24 rounded-2xl bg-[#090d16] border border-slate-800 px-3 flex flex-col items-center justify-center text-center space-y-1">
+                  <div class="text-xs font-bold text-slate-300">Mapa en pausa (ciclo de 8 seg cada 1 min)</div>
+                  <div class="text-[10px] text-slate-400">Se abrirá automáticamente por 8 segundos con la ubicación real del repartidor.</div>
+                </div>
+              `}
+            </div>
 
             <div class="rounded-3xl bg-gradient-to-r from-amber-500/20 to-orange-500/10 border border-amber-500/40 p-3.5 flex items-center justify-between gap-3">
               <div>
@@ -1520,7 +1779,7 @@
                       : order.tripStarted
                         ? 'En camino a tu dirección'
                         : order.status === 'en_ruta'
-                          ? 'Repartidor asignado (recolectando)'
+                          ? 'Orden aceptada · Repartidor asignado'
                           : order.readyForPickup
                             ? 'Listo en restaurante'
                             : 'Preparando tu orden'}
@@ -1537,8 +1796,8 @@
                   <div class="text-[10px] font-bold text-amber-300">1. Cocina</div>
                 </div>
                 <div class="space-y-1">
-                  <div class="h-1.5 rounded-full ${order.tripStarted || order.status === 'entregado' ? 'bg-amber-500' : 'bg-slate-800'}"></div>
-                  <div class="text-[10px] font-bold ${order.tripStarted || order.status === 'entregado' ? 'text-amber-300' : 'text-slate-500'}">2. En viaje</div>
+                  <div class="h-1.5 rounded-full ${order.status === 'en_ruta' || order.status === 'entregado' ? 'bg-amber-500' : 'bg-slate-800'}"></div>
+                  <div class="text-[10px] font-bold ${order.status === 'en_ruta' || order.status === 'entregado' ? 'text-amber-300' : 'text-slate-500'}">2. Aceptada / Ruta</div>
                 </div>
                 <div class="space-y-1">
                   <div class="h-1.5 rounded-full ${order.status === 'entregado' ? 'bg-emerald-500' : 'bg-slate-800'}"></div>
@@ -1867,11 +2126,11 @@
               class="w-full text-left rounded-2xl bg-emerald-500/15 border border-emerald-500/40 p-3 flex items-center justify-between">
               <div>
                 <div class="text-[10px] font-black uppercase text-emerald-400">
-                  Pedido en curso · PIN ${activeFoodOrder.pin} ${activeFoodOrder.driverArriving ? '· ¡Ya mero llega!' : activeFoodOrder.tripStarted ? '· ¡En viaje!' : activeFoodOrder.readyForPickup ? '· ¡Listo!' : ''}
+                  Pedido en curso · PIN ${activeFoodOrder.pin} ${activeFoodOrder.driverArriving ? '· ¡Ya mero llega!' : activeFoodOrder.tripStarted ? '· ¡En viaje!' : activeFoodOrder.status === 'en_ruta' ? '· ¡Orden aceptada!' : activeFoodOrder.readyForPickup ? '· ¡Listo!' : ''}
                 </div>
                 <div class="text-xs font-bold text-white mt-0.5">${activeFoodOrder.storeName}</div>
               </div>
-              <span class="text-xs font-black text-emerald-300">Ver estado / Chat →</span>
+              <span class="text-xs font-black text-emerald-300">Ver estado / Mapa →</span>
             </button>
           ` : ''}
 
@@ -2015,7 +2274,7 @@
     }
 
     // =========================================================================
-    // PANTALLA 5: REPARTIDOR (LIMPIO SIN RECUADRO DUPLICADO ADENTRO)
+    // PANTALLA 5: REPARTIDOR
     // =========================================================================
     function renderDriver() {
       const d = state.driver;
@@ -2380,7 +2639,7 @@
     }
 
     // =========================================================================
-    // PANTALLA 7: PANEL ADMINISTRATIVO (2 PESTAÑAS + BARRITA DE ISR 0.5%–4.0%)
+    // PANTALLA 7: PANEL ADMINISTRATIVO
     // =========================================================================
     function renderAdmin() {
       const selectedOrder = state.orders.find(o => o.id === state.selectedAuditOrderId) || state.orders[0];
@@ -2659,6 +2918,10 @@
       else if (state.view === 'driver') app.innerHTML = renderDriver();
       else if (state.view === 'envio') app.innerHTML = renderEnvio();
       else if (state.view === 'admin') app.innerHTML = renderAdmin();
+
+      if (state.view === 'food' && state.foodSubView === 'tracking' && state.mapWindowOpen) {
+        setTimeout(mountClientLiveMap, 40);
+      }
     }
 
     window.addEventListener('offline', () => {
@@ -2676,12 +2939,18 @@
         backupOrders.forEach(o => byId.set(o.id, { ...byId.get(o.id), ...o }));
         state.orders = Array.from(byId.values());
       }
+      if (state.orders.some(o => o.status === 'en_ruta')) {
+        startDriverLocationBroadcast();
+      }
       if (window.history && typeof window.history.replaceState === 'function') {
         try {
           window.history.replaceState({ ejrzNav: getNavSnapshot() }, '', '');
         } catch (_) {}
       }
       render();
+      if ('Notification' in window && Notification.permission === 'default') {
+        requestPushPermission();
+      }
     };
   </script>
 
@@ -2821,6 +3090,9 @@
 
           if (!prev && ro.status === 'preparando') {
             sendSystemBarNotification('EnvíoJRZ · ¡Nuevo pedido disponible!', `${ro.storeName} (${ro.id}) · ${ro.unitAssigned}`);
+          }
+          if (prev && prev.status !== 'en_ruta' && ro.status === 'en_ruta') {
+            sendSystemBarNotification('EnvíoJRZ · ¡Orden aceptada!', `Tu pedido ${ro.id} fue aceptado y tiene repartidor asignado.`);
           }
           if (prev && !prev.readyForPickup && ro.readyForPickup) {
             sendSystemBarNotification('EnvíoJRZ / El Honesto · ¡Pedido aceptado y listo!', `${ro.storeName} (${ro.id}) listo para entrega.`);
