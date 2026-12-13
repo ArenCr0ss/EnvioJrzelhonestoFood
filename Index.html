@@ -432,7 +432,7 @@
     });
 
     // =========================================================================
-    // NOTIFICACIONES DE BARRA / SONIDO Y APERTURA DIRECTA A GOOGLE MAPS REAL
+    // NOTIFICACIONES DE BARRA / SONIDO Y APERTURA DIRECTA A GOOGLE MAPS
     // =========================================================================
     function playNotificationChime() {
       try {
@@ -487,25 +487,26 @@
 
     function openRealGoogleMaps(address) {
       if (!address) return;
-      const cleanAddr = address.includes('→') ? address.split('→').pop().replace(/\(.*?\)/g, '').trim() : address.trim();
+      const cleanAddr = address.includes('→')
+        ? address.split('→').pop().replace(/\(.*?\)/g, '').trim()
+        : address.trim();
       const query = cleanAddr.toLowerCase().includes('juárez') || cleanAddr.toLowerCase().includes('juarez')
         ? cleanAddr
         : `${cleanAddr}, Ciudad Juárez, Chih.`;
-      const encoded = encodeURIComponent(query);
-      const isAndroid = /Android/i.test(navigator.userAgent || '');
+      const mapsWebUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(query).catch(() => {});
       }
 
-      if (isAndroid) {
-        // Intent directo a la app nativa de Google Maps (com.google.android.apps.maps), evitando Maps Go y bucles web
-        const androidMapsIntent = `intent://maps.google.com/maps?daddr=${encoded}&directionsmode=driving#Intent;scheme=https;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent('geo:0,0?q=' + encoded)};end`;
-        window.location.href = androidMapsIntent;
-        return;
+      try {
+        const win = window.open(mapsWebUrl, '_blank', 'noopener,noreferrer');
+        if (!win) {
+          window.location.href = mapsWebUrl;
+        }
+      } catch (_) {
+        window.location.href = mapsWebUrl;
       }
-
-      window.open(`https://www.google.com/maps/dir/?api=1&destination=${encoded}&travelmode=driving`, '_blank', 'noopener,noreferrer');
     }
 
     function saveLocalBackupOrders() {
