@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>EnvíoJRZ &amp; El Honesto Food — Ciudad Juárez</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -12,13 +12,33 @@
     * {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
     }
     body {
-      background-color: #050810;
+      background-color: #03050a;
       color: #f8fafc;
       margin: 0;
-      padding: 0;
+      padding: calc(env(safe-area-inset-top, 14px) + 14px) 10px calc(env(safe-area-inset-bottom, 12px) + 12px) 10px;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       overflow-x: hidden;
+    }
+    .app-shell {
+      width: 100%;
+      max-width: 400px;
+      height: calc(100dvh - env(safe-area-inset-top, 14px) - env(safe-area-inset-bottom, 12px) - 26px);
+      max-height: 780px;
+      min-height: 540px;
+      background-color: #0a0f1c;
+      border: 1px solid rgba(51, 65, 85, 0.85);
+      border-radius: 28px;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
     }
     .no-scrollbar::-webkit-scrollbar {
       display: none;
@@ -37,18 +57,25 @@
     .toast-anim {
       animation: fadeSlide 0.2s ease-out forwards;
     }
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.35); opacity: 0.65; }
+    }
+    .radar-pulse {
+      animation: pulseDot 1.8s infinite ease-in-out;
+    }
   </style>
 </head>
-<body class="min-h-screen flex justify-center bg-[#04060c] text-slate-100">
+<body>
 
-  <!-- Contenedor Móvil Responsivo -->
-  <div class="w-full max-w-[440px] min-h-screen bg-[#0a0f1c] border-x border-slate-800/80 flex flex-col relative shadow-2xl">
+  <!-- Contenedor Móvil Centrado, Compacto y Separado de la Barra Superior -->
+  <div class="app-shell">
     
     <!-- Notificación Flotante (Sin alert) -->
-    <div id="toast-container" class="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-[410px] pointer-events-none flex flex-col gap-2"></div>
+    <div id="toast-container" class="absolute top-3 left-1/2 -translate-x-1/2 z-50 w-[92%] pointer-events-none flex flex-col gap-2"></div>
 
     <!-- Vista Principal Dinámica -->
-    <div id="app" class="flex-1 flex flex-col min-h-screen"></div>
+    <div id="app" class="flex-1 flex flex-col min-h-0 overflow-hidden"></div>
 
   </div>
 
@@ -58,16 +85,53 @@
     // =========================================================================
     const state = {
       view: 'home', // 'home' | 'login' | 'food' | 'restaurant' | 'driver' | 'envio' | 'admin'
+      navHistory: [], // Pila de historial interno para botón ← de la app y atrás del teléfono
       burgerTaps: 0,
       burgerTimer: null,
       firestoreReady: false,
       isRemoteSync: false,
+      adminEmail: 'contacto@enviojrz.mx',
+
+      // Autenticación por rol (un perfil de muestra por cada rol)
+      authGateRole: 'cliente', // 'cliente' | 'repartidor'
+      authTab: 'login', // 'login' | 'register'
+      clientAuthenticated: false,
+      driverAuthenticated: false,
+
+      registeredClients: [
+        {
+          phone: '6561112233',
+          password: '1234',
+          name: 'Alejandro M.',
+          address: 'Av. Tecnológico 4520, Pronaf, Cd. Juárez'
+        }
+      ],
+
+      registeredDrivers: [
+        {
+          phone: '6564445566',
+          password: '1234',
+          name: 'Carlos Méndez · Unidad #104',
+          unit: 'Moto',
+          status: 'aprobado'
+        }
+      ],
+
+      correspondentProfile: {
+        phone: '6567778899',
+        password: '1234',
+        storeName: 'Burritos El Crisol JRZ'
+      },
 
       // Sesión actual
       session: {
         role: 'Cliente',
         userName: 'Alejandro M.',
-        address: 'Av. Tecnológico 4520, Pronaf, Cd. Juárez'
+        phone: '6561112233',
+        address: 'Av. Tecnológico 4520, Pronaf, Cd. Juárez',
+        useExternalAddress: false,
+        externalAddress: '',
+        externalResponsibilityAccepted: false
       },
 
       // Estado El Honesto Food (Cliente)
@@ -79,10 +143,10 @@
       tipPercent: 10, // 0, 10, 15, 20, 'custom'
       customTip: 25,
       highRiskZone: false,
-      paymentCard: 'Visa Digital •••• 4829',
-      activeOrderId: null,
+      paymentCard: 'Mercado Pago · Tarjeta Digital •••• 4829',
+      activeOrderId: 'ORD-4912',
 
-      // Catálogo de Restaurantes Locales en Ciudad Juárez
+      // Catálogo de Restaurantes Locales en Ciudad Juárez (con coordenadas visuales en radar)
       stores: [
         {
           id: 'st1',
@@ -91,6 +155,8 @@
           rating: '4.9',
           eta: '20-30 min',
           corridor: 'Pronaf / Av. Tecnológico',
+          mapX: 34,
+          mapY: 32,
           gradient: 'from-amber-600 via-orange-600 to-red-800',
           emoji: '🌯',
           items: [
@@ -108,6 +174,8 @@
           rating: '4.9',
           eta: '20-30 min',
           corridor: 'Av. de las Torres / Zaragoza',
+          mapX: 74,
+          mapY: 64,
           gradient: 'from-red-600 via-rose-700 to-slate-900',
           emoji: '🌮',
           items: [
@@ -124,6 +192,8 @@
           rating: '4.8',
           eta: '25-35 min',
           corridor: 'Blvd. Gómez Morín',
+          mapX: 56,
+          mapY: 44,
           gradient: 'from-cyan-600 via-teal-700 to-emerald-900',
           emoji: '🦐',
           items: [
@@ -140,6 +210,8 @@
           rating: '4.8',
           eta: '20-30 min',
           corridor: 'Campos Elíseos / Tomás Fernández',
+          mapX: 62,
+          mapY: 24,
           gradient: 'from-yellow-600 via-amber-700 to-stone-900',
           emoji: '🍔',
           items: [
@@ -159,7 +231,8 @@
         online: true,
         quadPassActive: true, // Pase Cuatrimestral ($400 MXN / 4 meses)
         batchFilter: 'caliente', // 'caliente' (rango corto) | 'fria' (radio extendido)
-        walletToday: 584.60
+        walletToday: 584.60,
+        radarStoreId: 'st1'
       },
 
       // Estado EnvíoJRZ
@@ -170,11 +243,12 @@
         highRisk: false,
         origin: 'Av. Tecnológico 4520, Pronaf',
         destination: 'Av. de las Torres 8120, Zaragoza',
+        externalResponsibility: false,
         description: 'Paquete mediano sellado (8 kg)',
-        card: 'Visa Digital •••• 4829'
+        card: 'Mercado Pago · Tarjeta Digital •••• 4829'
       },
 
-      // Historial / Órdenes Activas (incluye órdenes iniciales para visualizar al instante)
+      // Un solo pedido inicial de muestra para poder probar sin saturar
       orders: [
         {
           id: 'ORD-4912',
@@ -182,6 +256,7 @@
           storeName: 'Burritos El Crisol JRZ',
           summary: '2x Burrito Arriero de Arrachera',
           address: 'Av. Tecnológico 4520, Pronaf, Cd. Juárez',
+          externalResponsibility: false,
           distanceKm: 2.8,
           totalPoints: 2,
           unitAssigned: 'Moto',
@@ -192,71 +267,127 @@
           riskBonus: 0.00,
           maniobrasFee: 0.00,
           pin: '4829',
-          status: 'en_ruta', // 'preparando' | 'en_ruta' | 'entregado'
-          quadPassAtOrder: true
-        },
-        {
-          id: 'ORD-4918',
-          type: 'food',
-          storeName: 'Tacos & Parrilladas La X',
-          summary: '1x Charola Taquera + 2x Combo Taquero',
-          address: 'Av. de las Torres 7410, Cd. Juárez',
-          distanceKm: 5.5,
-          totalPoints: 7,
-          unitAssigned: 'Carro',
-          thermal: 'caliente',
-          foodSubtotal: 880.00,
-          shippingFee: 93.75,
-          tip: 88.00,
-          riskBonus: 10.00,
-          maniobrasFee: 0.00,
-          pin: '7314',
-          status: 'preparando',
-          quadPassAtOrder: true
-        },
-        {
-          id: 'ORD-4923',
-          type: 'food',
-          storeName: 'Mariscos Puerto Juárez',
-          summary: '2x Coctel Campechana + Limonada',
-          address: 'Campos Elíseos 3102, Cd. Juárez',
-          distanceKm: 4.5,
-          totalPoints: 5,
-          unitAssigned: 'Moto (carga media)',
-          thermal: 'fria',
-          foodSubtotal: 462.00,
-          shippingFee: 66.25,
-          tip: 46.00,
-          riskBonus: 0.00,
-          maniobrasFee: 0.00,
-          pin: '9105',
-          status: 'preparando',
-          quadPassAtOrder: false
-        },
-        {
-          id: 'ENV-3081',
-          type: 'envio',
-          storeName: 'EnvíoJRZ Minifletes',
-          summary: 'Flete Troca: Electrodoméstico y cajas',
-          address: 'Pronaf → Col. Aztecas (6.0 km)',
-          distanceKm: 6.0,
-          totalPoints: 16,
-          unitAssigned: 'Troca',
-          thermal: 'n/a',
-          foodSubtotal: 0.00,
-          shippingFee: 170.00,
-          tip: 20.00,
-          riskBonus: 10.00,
-          maniobrasFee: 60.00,
-          pin: '6520',
-          status: 'preparando',
-          quadPassAtOrder: true
+          status: 'preparando', // 'preparando' | 'en_ruta' | 'entregado'
+          readyForPickup: false,
+          driverArriving: false,
+          driverArrivingAt: '',
+          quadPassAtOrder: true,
+          messages: [
+            { sender: 'Cliente', text: 'Hola, es casa color arena frente al parque.', time: '14:12' }
+          ]
         }
       ],
 
       // Orden seleccionada en el Recuadro Específico de Auditoría Administrativa
       selectedAuditOrderId: 'ORD-4912'
     };
+
+    // =========================================================================
+    // HISTORIAL DE NAVEGACIÓN (FLECHA INTERNA ← Y FLECHA ATRÁS DEL CELULAR)
+    // =========================================================================
+    function getNavSnapshot() {
+      return {
+        view: state.view,
+        foodSubView: state.foodSubView,
+        selectedStoreId: state.selectedStoreId,
+        authGateRole: state.authGateRole,
+        authTab: state.authTab
+      };
+    }
+
+    function applyNavSnapshot(snap) {
+      if (!snap) return;
+      state.view = snap.view || 'home';
+      state.foodSubView = snap.foodSubView || 'feed';
+      if (snap.selectedStoreId) state.selectedStoreId = snap.selectedStoreId;
+      if (snap.authGateRole) state.authGateRole = snap.authGateRole;
+      if (snap.authTab) state.authTab = snap.authTab;
+    }
+
+    function pushNavState(nextProps, pushBrowser = true) {
+      const current = getNavSnapshot();
+      const target = { ...current, ...nextProps };
+      const isSame = current.view === target.view
+        && current.foodSubView === target.foodSubView
+        && current.selectedStoreId === target.selectedStoreId
+        && current.authGateRole === target.authGateRole
+        && current.authTab === target.authTab;
+
+      if (!isSame) {
+        state.navHistory.push(current);
+        if (state.navHistory.length > 40) state.navHistory.shift();
+        if (pushBrowser && window.history && typeof window.history.pushState === 'function') {
+          try {
+            window.history.pushState({ ejrzNav: target }, '', '');
+          } catch (_) {}
+        }
+      }
+      applyNavSnapshot(target);
+      render();
+    }
+
+    function goBack(fromPopstate = false) {
+      if (state.navHistory.length > 0) {
+        const prev = state.navHistory.pop();
+        applyNavSnapshot(prev);
+        render();
+        return;
+      }
+      if (state.view === 'food' && state.foodSubView !== 'feed') {
+        const fallbackSub = state.foodSubView === 'checkout' ? 'store' : 'feed';
+        state.foodSubView = fallbackSub;
+        render();
+        return;
+      }
+      if (state.view !== 'home') {
+        state.view = 'home';
+        state.foodSubView = 'feed';
+        render();
+      }
+    }
+
+    window.addEventListener('popstate', () => {
+      if (state.navHistory.length > 0 || state.view !== 'home' || (state.view === 'food' && state.foodSubView !== 'feed')) {
+        goBack(true);
+      }
+    });
+
+    // =========================================================================
+    // NOTIFICACIONES DE BARRA / PUSH Y MAPA DIRECTO
+    // =========================================================================
+    async function requestPushPermission() {
+      if (!('Notification' in window)) return false;
+      if (Notification.permission === 'granted') return true;
+      if (Notification.permission !== 'denied') {
+        const res = await Notification.requestPermission();
+        return res === 'granted';
+      }
+      return false;
+    }
+
+    async function sendSystemBarNotification(title, body) {
+      notify(`${title}: ${body}`, 'emerald');
+      try {
+        const ok = await requestPushPermission();
+        if (ok) {
+          new Notification(title, {
+            body,
+            tag: 'enviojrz-' + Date.now()
+          });
+        }
+      } catch (e) {
+        console.warn('Notificación del sistema en espera:', e);
+      }
+    }
+
+    function openDestinationInMaps(address) {
+      if (!address) return;
+      const query = address.toLowerCase().includes('juárez') || address.toLowerCase().includes('juarez')
+        ? address
+        : `${address}, Ciudad Juárez, Chih.`;
+      const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(query)}&travelmode=driving`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
 
     // Puente de sincronización con Firebase Firestore
     async function syncOrderToCloud(order) {
@@ -296,7 +427,7 @@
       setTimeout(() => {
         el.style.opacity = '0';
         setTimeout(() => el.remove(), 220);
-      }, 2800);
+      }, 3000);
     }
 
     function getLoadTierInfo(points) {
@@ -395,7 +526,7 @@
     }
 
     // =========================================================================
-    // ACCIONES DE NAVEGACIÓN Y LOGOTIPO SILENCIOSO (7 CLICS)
+    // ACCIONES DE NAVEGACIÓN, AUTENTICACIÓN Y LOGOTIPO SILENCIOSO (7 CLICS)
     // =========================================================================
     function handleBurgerLogoTap() {
       state.burgerTaps += 1;
@@ -406,17 +537,28 @@
 
       if (state.burgerTaps >= 7) {
         state.burgerTaps = 0;
-        state.view = 'admin';
-        render();
+        pushNavState({ view: 'admin' });
       }
     }
 
     function navigate(viewName) {
-      state.view = viewName;
-      if (viewName === 'food') {
-        state.foodSubView = 'feed';
+      if (viewName === 'food' && !state.clientAuthenticated) {
+        pushNavState({ view: 'login', authGateRole: 'cliente', authTab: 'login' });
+        return;
       }
-      render();
+      if (viewName === 'driver' && !state.driverAuthenticated) {
+        pushNavState({ view: 'login', authGateRole: 'repartidor', authTab: 'login' });
+        return;
+      }
+      if (viewName === 'food') {
+        requestPushPermission();
+        pushNavState({ view: 'food', foodSubView: 'feed' });
+        return;
+      }
+      if (viewName === 'driver') {
+        requestPushPermission();
+      }
+      pushNavState({ view: viewName });
     }
 
     function quickAccessRole(roleKey) {
@@ -429,33 +571,108 @@
       };
       const target = map[roleKey];
       if (!target) return;
+      if (roleKey === 'cliente') state.clientAuthenticated = true;
+      if (roleKey === 'repartidor') state.driverAuthenticated = true;
       state.session.role = target.role;
       state.session.userName = target.user;
-      state.view = target.view;
-      if (target.view === 'food') state.foodSubView = 'feed';
-      render();
+      requestPushPermission();
+      pushNavState({
+        view: target.view,
+        foodSubView: target.view === 'food' ? 'feed' : state.foodSubView
+      });
     }
 
-    function submitLoginForm(e) {
+    function handleAuthSubmit(e) {
       e.preventDefault();
-      const userVal = document.getElementById('login-user')?.value.trim();
-      const roleVal = document.getElementById('login-role')?.value || 'cliente';
-      if (!userVal) {
-        notify('Ingresa tu teléfono o correo electrónico', 'red');
-        return;
+      const role = state.authGateRole;
+      const cleanPhone = (val) => (val || '').replace(/\D/g, '');
+
+      if (role === 'cliente') {
+        if (state.authTab === 'login') {
+          const phone = cleanPhone(document.getElementById('auth-phone')?.value);
+          const pass = (document.getElementById('auth-pass')?.value || '').trim();
+          const found = state.registeredClients.find(c => cleanPhone(c.phone) === phone && c.password === pass);
+          if (!found) {
+            notify('Teléfono o contraseña incorrectos (Prueba: 6561112233 / 1234)', 'red');
+            return;
+          }
+          state.clientAuthenticated = true;
+          state.session.role = 'Cliente';
+          state.session.userName = found.name;
+          state.session.phone = found.phone;
+          state.session.address = found.address;
+          requestPushPermission();
+          notify(`Bienvenido, ${found.name}`, 'emerald');
+          pushNavState({ view: 'food', foodSubView: 'feed' });
+        } else {
+          const name = (document.getElementById('reg-name')?.value || '').trim();
+          const phone = cleanPhone(document.getElementById('reg-phone')?.value);
+          const pass = (document.getElementById('reg-pass')?.value || '').trim();
+          const address = (document.getElementById('reg-address')?.value || '').trim();
+          if (!name || phone.length < 7 || !pass || !address) {
+            notify('Completa nombre, teléfono, contraseña y dirección establecida', 'red');
+            return;
+          }
+          const newClient = { name, phone, password: pass, address };
+          state.registeredClients.push(newClient);
+          state.clientAuthenticated = true;
+          state.session.role = 'Cliente';
+          state.session.userName = name;
+          state.session.phone = phone;
+          state.session.address = address;
+          requestPushPermission();
+          notify('Registro completado · Sesión iniciada', 'emerald');
+          pushNavState({ view: 'food', foodSubView: 'feed' });
+        }
+      } else {
+        // Repartidor
+        if (state.authTab === 'login') {
+          const phone = cleanPhone(document.getElementById('auth-phone')?.value);
+          const pass = (document.getElementById('auth-pass')?.value || '').trim();
+          const found = state.registeredDrivers.find(d => cleanPhone(d.phone) === phone && d.password === pass);
+          if (!found) {
+            notify('Teléfono o contraseña incorrectos (Prueba: 6564445566 / 1234)', 'red');
+            return;
+          }
+          state.driverAuthenticated = true;
+          state.driver.name = found.name;
+          state.session.role = 'Repartidor';
+          state.session.userName = found.name;
+          requestPushPermission();
+          notify(`Conectado como ${found.name}`, 'emerald');
+          pushNavState({ view: 'driver' });
+        } else {
+          const name = (document.getElementById('drv-reg-name')?.value || '').trim();
+          const phone = cleanPhone(document.getElementById('drv-reg-phone')?.value);
+          const pass = (document.getElementById('drv-reg-pass')?.value || '').trim();
+          const unit = document.getElementById('drv-reg-unit')?.value || 'Moto';
+          const docs = (document.getElementById('drv-reg-docs')?.value || '').trim();
+          if (!name || phone.length < 7 || !pass) {
+            notify('Ingresa nombre completo, teléfono y contraseña', 'red');
+            return;
+          }
+          const subject = encodeURIComponent(`Registro Nuevo Repartidor EnvíoJRZ: ${name}`);
+          const body = encodeURIComponent(
+            `Solicitud de alta de repartidor EnvíoJRZ:\n\n` +
+            `Nombre: ${name}\n` +
+            `Teléfono: ${phone}\n` +
+            `Unidad: ${unit}\n` +
+            `Documentación / Referencias: ${docs || 'Pendiente de revisión en oficina'}\n\n` +
+            `Nota: Si no se valida al 100% en línea, deberá acudir a oficina con documentación original para activar su acceso.`
+          );
+          window.location.href = `mailto:${state.adminEmail}?subject=${subject}&body=${body}`;
+          notify('Documentación preparada por correo. Si falta validación en línea, pasa a oficina para activación.', 'amber');
+          state.authTab = 'login';
+          render();
+        }
       }
-      quickAccessRole(roleVal);
-      state.session.userName = userVal;
-      render();
     }
 
     // =========================================================================
     // ACCIONES EL HONESTO FOOD (CLIENTE)
     // =========================================================================
     function openRestaurant(storeId) {
-      state.selectedStoreId = storeId;
-      state.foodSubView = 'store';
-      render();
+      pushNavState({ view: 'food', foodSubView: 'store', selectedStoreId: storeId });
     }
 
     function addToCart(storeId, itemId) {
@@ -504,7 +721,8 @@
         state.cart.splice(idx, 1);
       }
       if (state.cart.length === 0 && state.foodSubView === 'checkout') {
-        state.foodSubView = 'store';
+        goBack();
+        return;
       }
       render();
     }
@@ -513,13 +731,28 @@
       const totals = computeCartTotals();
       if (totals.count === 0) return;
 
+      let finalAddress = state.session.address;
+      if (state.session.useExternalAddress) {
+        const ext = (state.session.externalAddress || '').trim();
+        if (!ext) {
+          notify('Escribe la dirección ajena de entrega', 'red');
+          return;
+        }
+        if (!state.session.externalResponsibilityAccepted) {
+          notify('Confirma que asumes la responsabilidad completa por enviar a una dirección ajena', 'red');
+          return;
+        }
+        finalAddress = ext;
+      }
+
       const pin = String(Math.floor(1000 + Math.random() * 9000));
       const newOrder = {
         id: 'ORD-' + Math.floor(1000 + Math.random() * 9000),
         type: 'food',
         storeName: state.cart[0].storeName,
         summary: state.cart.map(c => `${c.qty}x ${c.name}`).join(' + '),
-        address: state.session.address,
+        address: finalAddress,
+        externalResponsibility: Boolean(state.session.useExternalAddress),
         distanceKm: totals.dist,
         totalPoints: totals.totalPoints,
         unitAssigned: totals.tier.unit,
@@ -531,22 +764,76 @@
         maniobrasFee: 0,
         pin,
         status: 'preparando',
-        quadPassAtOrder: state.driver.quadPassActive
+        readyForPickup: false,
+        driverArriving: false,
+        driverArrivingAt: '',
+        quadPassAtOrder: state.driver.quadPassActive,
+        messages: []
       };
 
       state.orders.unshift(newOrder);
       state.activeOrderId = newOrder.id;
       state.selectedAuditOrderId = newOrder.id;
       state.cart = [];
-      state.foodSubView = 'tracking';
+      requestPushPermission();
       syncOrderToCloud(newOrder);
-      notify(`Pago con tarjeta aprobado · PIN de entrega: ${pin}`, 'emerald');
-      render();
+      notify(`Pago con Mercado Pago aprobado · PIN de entrega: ${pin}`, 'emerald');
+      pushNavState({ view: 'food', foodSubView: 'tracking' });
     }
 
     // =========================================================================
-    // ACCIONES RESTAURANTE, REPARTIDOR Y ENVÍOJRZ
+    // ACCIONES RESTAURANTE, REPARTIDOR, CHAT Y ENVÍOJRZ
     // =========================================================================
+    function markOrderReadyForDelivery(orderId) {
+      const order = state.orders.find(o => o.id === orderId);
+      if (!order) return;
+      const econ = evaluateOrderEconomics(order, true);
+      order.readyForPickup = true;
+      syncOrderToCloud(order);
+      sendSystemBarNotification(
+        'EnvíoJRZ / El Honesto · ¡Pedido aceptado y listo!',
+        `${order.storeName} (${order.id}) · Ganas ${formatMXN(econ.driverTotal)} · ${order.unitAssigned}`
+      );
+      render();
+    }
+
+    function markDriverArriving(orderId) {
+      const order = state.orders.find(o => o.id === orderId);
+      if (!order) return;
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      order.driverArriving = true;
+      order.driverArrivingAt = now;
+      if (!Array.isArray(order.messages)) order.messages = [];
+      order.messages.push({
+        sender: 'Repartidor',
+        text: `📍 Estoy a punto de llegar a tu ubicación (${now}).`,
+        time: now
+      });
+      syncOrderToCloud(order);
+      sendSystemBarNotification(
+        'EnvíoJRZ · ¡Estoy a punto de llegar!',
+        `Tu repartidor ya va llegando con ${order.id}. Ten listo tu PIN ${order.pin}.`
+      );
+      render();
+    }
+
+    function sendOrderChatMessage(orderId, inputId, senderLabel) {
+      const order = state.orders.find(o => o.id === orderId);
+      const inputEl = document.getElementById(inputId);
+      const text = (inputEl?.value || '').trim();
+      if (!order || !text) return;
+      if (!Array.isArray(order.messages)) order.messages = [];
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      order.messages.push({
+        sender: senderLabel,
+        text,
+        time: now
+      });
+      if (inputEl) inputEl.value = '';
+      syncOrderToCloud(order);
+      render();
+    }
+
     function validateOrderPin(orderId, inputId, roleLabel) {
       const order = state.orders.find(o => o.id === orderId);
       const entered = (document.getElementById(inputId)?.value || '').trim();
@@ -590,7 +877,8 @@
       order.status = 'en_ruta';
       order.quadPassAtOrder = state.driver.quadPassActive;
       syncOrderToCloud(order);
-      notify(`Pedido ${order.id} asignado a tu ruta (${activeCount + 1}/${maxOrders})`, 'emerald');
+      notify(`Pedido ${order.id} aceptado · Abriendo ruta en el mapa...`, 'emerald');
+      openDestinationInMaps(order.address);
       render();
     }
 
@@ -605,6 +893,12 @@
       const origin = document.getElementById('envio-origin')?.value.trim() || state.envio.origin;
       const dest = document.getElementById('envio-dest')?.value.trim() || state.envio.destination;
       const desc = document.getElementById('envio-desc')?.value.trim() || state.envio.description;
+
+      if (state.envio.externalResponsibility && !document.getElementById('envio-resp-check')?.checked) {
+        notify('Acepta la responsabilidad completa para envíos a terceros/dirección ajena', 'red');
+        return;
+      }
+
       const pin = String(Math.floor(1000 + Math.random() * 9000));
 
       const newEnvio = {
@@ -613,6 +907,7 @@
         storeName: 'EnvíoJRZ Paquetería',
         summary: `${unitNames[state.envio.unit]}: ${desc}`,
         address: `${origin} → ${dest} (${dist.toFixed(1)} km)`,
+        externalResponsibility: Boolean(state.envio.externalResponsibility),
         distanceKm: dist,
         totalPoints: state.envio.unit === 'troca' ? 16 : state.envio.unit === 'carro' ? 8 : 3,
         unitAssigned: unitNames[state.envio.unit],
@@ -624,28 +919,32 @@
         maniobrasFee,
         pin,
         status: 'preparando',
-        quadPassAtOrder: state.driver.quadPassActive
+        readyForPickup: true,
+        driverArriving: false,
+        driverArrivingAt: '',
+        quadPassAtOrder: state.driver.quadPassActive,
+        messages: []
       };
 
       state.orders.unshift(newEnvio);
       state.selectedAuditOrderId = newEnvio.id;
       syncOrderToCloud(newEnvio);
-      notify(`Envío registrado · PIN de entrega: ${pin}`, 'emerald');
+      notify(`Envío registrado vía Mercado Pago · PIN de entrega: ${pin}`, 'emerald');
       render();
     }
 
     // =========================================================================
-    // PANTALLA 1: INICIO (HOME LIMPIO Y PROFESIONAL)
+    // PANTALLA 1: INICIO (HOME LIMPIO, CENTRADO Y SEPARADO DE BARRA SUPERIOR)
     // =========================================================================
     function renderHome() {
       return `
-        <header class="px-5 pt-5 pb-4 flex items-center justify-between border-b border-slate-800/80 bg-[#0d1424]">
-          <div class="flex items-center gap-3">
+        <header class="px-4 pt-4 pb-3.5 flex items-center justify-between border-b border-slate-800/80 bg-[#0d1424] shrink-0">
+          <div class="flex items-center gap-2.5">
             <!-- Logotipo hamburguesita (7 clics silenciosos abren Administración) -->
             <button type="button" onclick="handleBurgerLogoTap()" aria-label="EnvíoJRZ y El Honesto Food"
-              class="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-500 to-emerald-500 p-[2px] shadow-lg shadow-amber-500/15 active:scale-95 transition">
+              class="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-500 to-emerald-500 p-[2px] shadow-lg shadow-amber-500/15 active:scale-95 transition">
               <div class="w-full h-full rounded-[14px] bg-[#0b1120] flex items-center justify-center">
-                <svg width="26" height="26" viewBox="0 0 48 48" fill="none">
+                <svg width="24" height="24" viewBox="0 0 48 48" fill="none">
                   <path d="M10 20C10 13.5 16.2 9 24 9C31.8 9 38 13.5 38 20H10Z" fill="#F59E0B"/>
                   <circle cx="19" cy="14" r="1.2" fill="#FEF3C7"/>
                   <circle cx="24" cy="12.5" r="1.2" fill="#FEF3C7"/>
@@ -664,81 +963,81 @@
             </div>
           </div>
 
-          <button type="button" onclick="navigate('login')"
-            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-100 transition">
+          <button type="button" onclick="pushNavState({ view: 'login', authGateRole: 'cliente', authTab: 'login' })"
+            class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-100 transition">
             Iniciar Sesión
           </button>
         </header>
 
-        <main class="flex-1 px-5 py-6 flex flex-col justify-between">
-          <div class="space-y-5">
+        <main class="flex-1 px-4 py-5 flex flex-col justify-between overflow-y-auto no-scrollbar">
+          <div class="space-y-4">
             <div>
               <span class="inline-block px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-bold">
                 Comida Local · Envíos · Minifletes
               </span>
-              <h1 class="text-2xl font-black tracking-tight text-white mt-2.5 leading-snug">
+              <h1 class="text-xl font-black tracking-tight text-white mt-2 leading-snug">
                 Todo Ciudad Juárez en una sola plataforma
               </h1>
-              <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+              <p class="text-xs text-slate-400 mt-1 leading-relaxed">
                 Pide tus platillos favoritos, envía paquetes o conéctate a repartir con entregas verificadas por PIN de 4 dígitos.
               </p>
             </div>
 
             <!-- 3 Tarjetas Principales -->
-            <div class="space-y-3.5">
+            <div class="space-y-3">
               <!-- Tarjeta 1: Pedir Comida · El Honesto Food -->
               <button type="button" onclick="navigate('food')"
                 class="w-full text-left rounded-3xl p-[1px] bg-gradient-to-r from-amber-500 to-orange-500 shadow-lg shadow-amber-500/15 active:scale-[0.99] transition">
-                <div class="rounded-[23px] bg-gradient-to-br from-amber-500 via-amber-500 to-orange-600 p-4 text-slate-950 flex items-center justify-between gap-3">
-                  <div class="flex items-center gap-3.5 min-w-0">
-                    <div class="w-12 h-12 rounded-2xl bg-black/15 flex items-center justify-center text-2xl shrink-0">🌮</div>
+                <div class="rounded-[23px] bg-gradient-to-br from-amber-500 via-amber-500 to-orange-600 p-3.5 text-slate-950 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-11 h-11 rounded-2xl bg-black/15 flex items-center justify-center text-2xl shrink-0">🌮</div>
                     <div class="min-w-0">
                       <div class="text-[10px] font-extrabold uppercase tracking-wider opacity-80">Restaurantes Locales</div>
-                      <div class="text-base font-black leading-tight mt-0.5">Pedir Comida · El Honesto Food</div>
-                      <div class="text-xs font-semibold opacity-85 mt-1 truncate">Burritos, tacos, mariscos y charolas a domicilio</div>
+                      <div class="text-sm font-black leading-tight mt-0.5">Pedir Comida · El Honesto Food</div>
+                      <div class="text-[11px] font-semibold opacity-85 mt-0.5 truncate">Burritos, tacos, mariscos y charolas a domicilio</div>
                     </div>
                   </div>
-                  <span class="text-xl font-black shrink-0">→</span>
+                  <span class="text-lg font-black shrink-0">→</span>
                 </div>
               </button>
 
               <!-- Tarjeta 2: Entrar como Repartidor -->
               <button type="button" onclick="navigate('driver')"
                 class="w-full text-left rounded-3xl p-[1px] bg-gradient-to-r from-yellow-400 to-amber-400 shadow-lg shadow-yellow-500/15 active:scale-[0.99] transition">
-                <div class="rounded-[23px] bg-gradient-to-br from-yellow-400 via-yellow-400 to-amber-500 p-4 text-slate-950 flex items-center justify-between gap-3">
-                  <div class="flex items-center gap-3.5 min-w-0">
-                    <div class="w-12 h-12 rounded-2xl bg-black/15 flex items-center justify-center text-2xl shrink-0">🛵</div>
+                <div class="rounded-[23px] bg-gradient-to-br from-yellow-400 via-yellow-400 to-amber-500 p-3.5 text-slate-950 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-11 h-11 rounded-2xl bg-black/15 flex items-center justify-center text-2xl shrink-0">🛵</div>
                     <div class="min-w-0">
                       <div class="text-[10px] font-extrabold uppercase tracking-wider opacity-80">Socios Repartidores</div>
-                      <div class="text-base font-black leading-tight mt-0.5">Entrar como Repartidor</div>
-                      <div class="text-xs font-semibold opacity-85 mt-1 truncate">Moto, Carro o Troca · Rutas y Pase Cuatrimestral</div>
+                      <div class="text-sm font-black leading-tight mt-0.5">Entrar como Repartidor</div>
+                      <div class="text-[11px] font-semibold opacity-85 mt-0.5 truncate">Moto, Carro o Troca · Rutas y Pase Cuatrimestral</div>
                     </div>
                   </div>
-                  <span class="text-xl font-black shrink-0">→</span>
+                  <span class="text-lg font-black shrink-0">→</span>
                 </div>
               </button>
 
               <!-- Tarjeta 3: Envíos y Paquetería · EnvíoJRZ -->
               <button type="button" onclick="navigate('envio')"
                 class="w-full text-left rounded-3xl p-[1px] bg-gradient-to-r from-emerald-500 to-teal-500 shadow-lg shadow-emerald-500/15 active:scale-[0.99] transition">
-                <div class="rounded-[23px] bg-gradient-to-br from-emerald-500 via-emerald-500 to-teal-600 p-4 text-slate-950 flex items-center justify-between gap-3">
-                  <div class="flex items-center gap-3.5 min-w-0">
-                    <div class="w-12 h-12 rounded-2xl bg-black/15 flex items-center justify-center text-2xl shrink-0">📦</div>
+                <div class="rounded-[23px] bg-gradient-to-br from-emerald-500 via-emerald-500 to-teal-600 p-3.5 text-slate-950 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-11 h-11 rounded-2xl bg-black/15 flex items-center justify-center text-2xl shrink-0">📦</div>
                     <div class="min-w-0">
                       <div class="text-[10px] font-extrabold uppercase tracking-wider opacity-80">Logística Urbana</div>
-                      <div class="text-base font-black leading-tight mt-0.5">Envíos y Paquetería · EnvíoJRZ</div>
-                      <div class="text-xs font-semibold opacity-85 mt-1 truncate">Mandados, paquetería y minifletes en toda la ciudad</div>
+                      <div class="text-sm font-black leading-tight mt-0.5">Envíos y Paquetería · EnvíoJRZ</div>
+                      <div class="text-[11px] font-semibold opacity-85 mt-0.5 truncate">Mandados, paquetería y minifletes en toda la ciudad</div>
                     </div>
                   </div>
-                  <span class="text-xl font-black shrink-0">→</span>
+                  <span class="text-lg font-black shrink-0">→</span>
                 </div>
               </button>
             </div>
           </div>
 
           <!-- Pie institucional limpio -->
-          <div class="pt-6 flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-800/60 mt-6">
-            <span>Pago 100% Digital · PIN de Seguridad</span>
+          <div class="pt-4 flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-800/60 mt-4">
+            <span>Mercado Pago · PIN de Seguridad</span>
             <span class="text-slate-400 font-semibold">Ciudad Juárez, Chih.</span>
           </div>
         </main>
@@ -746,86 +1045,189 @@
     }
 
     // =========================================================================
-    // PANTALLA 2: INICIO DE SESIÓN (CON BOTONES DISCRETOS DE ACCESO POR PERFIL)
+    // PANTALLA 2: INICIO DE SESIÓN Y REGISTRO (USUARIOS Y CONDUCTORES)
     // =========================================================================
     function renderLogin() {
+      const isDriver = state.authGateRole === 'repartidor';
       return `
-        <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
-          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
-            ← Inicio
+        <header class="px-4 pt-4 pb-3 flex items-center justify-between border-b border-slate-800 bg-[#0d1424] shrink-0">
+          <button type="button" onclick="goBack()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            ← Atrás
           </button>
-          <span class="text-sm font-extrabold text-white">Iniciar Sesión</span>
+          <span class="text-sm font-extrabold text-white">
+            ${isDriver ? 'Acceso Repartidores' : 'Acceso Usuarios'}
+          </span>
           <span class="w-14"></span>
         </header>
 
-        <main class="flex-1 p-5 flex flex-col justify-between">
-          <div class="space-y-5">
-            <div class="bg-[#111827] border border-slate-800 rounded-3xl p-5 space-y-4">
-              <div>
-                <h2 class="text-lg font-black text-white">Bienvenido a EnvíoJRZ</h2>
-                <p class="text-xs text-slate-400 mt-1">Ingresa tus datos para continuar en Ciudad Juárez.</p>
-              </div>
-
-              <form onsubmit="submitLoginForm(event)" class="space-y-3.5">
-                <div>
-                  <label class="block text-xs font-bold text-slate-300 mb-1.5">Perfil de acceso</label>
-                  <select id="login-role" class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2.5 text-xs font-semibold text-white outline-none focus:border-amber-500">
-                    <option value="cliente">Cliente · El Honesto Food</option>
-                    <option value="restaurante">Restaurante / Corresponsal</option>
-                    <option value="repartidor">Repartidor JRZ</option>
-                    <option value="envio">EnvíoJRZ Paquetería</option>
-                    <option value="admin">Administración</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label class="block text-xs font-bold text-slate-300 mb-1.5">Teléfono (656) o Correo</label>
-                  <input id="login-user" type="text" value="656-284-9104" placeholder="656-000-0000"
-                    class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500" />
-                </div>
-
-                <div>
-                  <label class="block text-xs font-bold text-slate-300 mb-1.5">Contraseña</label>
-                  <input id="login-pass" type="password" value="••••••••"
-                    class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500" />
-                </div>
-
-                <button type="submit"
-                  class="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm shadow-lg">
-                  Continuar
-                </button>
-              </form>
+        <main class="flex-1 p-4 flex flex-col justify-between overflow-y-auto no-scrollbar">
+          <div class="space-y-3.5">
+            <!-- Selector Usuario / Repartidor -->
+            <div class="grid grid-cols-2 gap-2 bg-[#111827] p-1 rounded-2xl border border-slate-800">
+              <button type="button" onclick="state.authGateRole='cliente'; state.authTab='login'; render()"
+                class="py-2 rounded-xl text-xs font-black transition ${!isDriver ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}">
+                Usuario · Comida
+              </button>
+              <button type="button" onclick="state.authGateRole='repartidor'; state.authTab='login'; render()"
+                class="py-2 rounded-xl text-xs font-black transition ${isDriver ? 'bg-yellow-400 text-slate-950' : 'text-slate-400'}">
+                Repartidor JRZ
+              </button>
             </div>
 
-            <!-- Accesos rápidos discretos por perfil -->
-            <div class="bg-[#111827]/70 border border-slate-800/80 rounded-2xl p-4 space-y-2.5">
-              <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Acceso directo por perfil</div>
-              <div class="grid grid-cols-2 gap-2">
+            <div class="bg-[#111827] border border-slate-800 rounded-3xl p-4 space-y-3.5">
+              <!-- Pestañas Iniciar Sesión / Registrarse -->
+              <div class="grid grid-cols-2 gap-2 border-b border-slate-800 pb-2.5">
+                <button type="button" onclick="state.authTab='login'; render()"
+                  class="py-2 rounded-xl text-xs font-extrabold border ${state.authTab === 'login' ? 'bg-slate-800 border-amber-500/60 text-white' : 'bg-transparent border-transparent text-slate-400'}">
+                  Iniciar Sesión
+                </button>
+                <button type="button" onclick="state.authTab='register'; render()"
+                  class="py-2 rounded-xl text-xs font-extrabold border ${state.authTab === 'register' ? 'bg-slate-800 border-amber-500/60 text-white' : 'bg-transparent border-transparent text-slate-400'}">
+                  Registrarte
+                </button>
+              </div>
+
+              ${state.authTab === 'login' ? `
+                <div>
+                  <h2 class="text-sm font-black text-white">
+                    ${isDriver ? 'Inicia sesión como Repartidor' : 'Inicia sesión para ordenar'}
+                  </h2>
+                  <p class="text-[11px] text-slate-400 mt-0.5">
+                    Usa tu número de teléfono registrado y tu contraseña.
+                  </p>
+                </div>
+
+                <form onsubmit="handleAuthSubmit(event)" class="space-y-3">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Número de teléfono</label>
+                    <input id="auth-phone" type="tel" value="${isDriver ? '6564445566' : '6561112233'}" placeholder="656-000-0000"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500" />
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Contraseña</label>
+                    <input id="auth-pass" type="password" value="1234" placeholder="••••••••"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-500" />
+                  </div>
+
+                  <button type="submit"
+                    class="w-full py-3 rounded-2xl ${isDriver ? 'bg-yellow-400' : 'bg-gradient-to-r from-amber-500 to-orange-500'} text-slate-950 font-black text-sm shadow-lg">
+                    Iniciar Sesión
+                  </button>
+                </form>
+              ` : !isDriver ? `
+                <div>
+                  <h2 class="text-sm font-black text-white">Registro de Usuario</h2>
+                  <p class="text-[11px] text-slate-400 mt-0.5">
+                    Guarda tu dirección establecida; podrás usar otra dirección externa bajo tu responsabilidad cuando lo necesites.
+                  </p>
+                </div>
+
+                <form onsubmit="handleAuthSubmit(event)" class="space-y-2.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Nombre completo</label>
+                    <input id="reg-name" type="text" placeholder="Ej. Alejandro Martínez"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500" />
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Número de teléfono</label>
+                    <input id="reg-phone" type="tel" placeholder="656-000-0000"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500" />
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Contraseña</label>
+                    <input id="reg-pass" type="password" placeholder="Crea tu contraseña"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500" />
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Dirección establecida (Ciudad Juárez)</label>
+                    <input id="reg-address" type="text" placeholder="Calle, número, colonia y referencias"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500" />
+                  </div>
+
+                  <button type="submit"
+                    class="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm shadow-lg">
+                    Crear Cuenta y Entrar
+                  </button>
+                </form>
+              ` : `
+                <div>
+                  <h2 class="text-sm font-black text-white">Registro de Repartidor</h2>
+                  <p class="text-[11px] text-slate-400 mt-0.5">
+                    Envía tus datos y documentación por correo para revisión. Si no se completa validación en línea, deberás acudir a oficina.
+                  </p>
+                </div>
+
+                <form onsubmit="handleAuthSubmit(event)" class="space-y-2.5">
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Nombre completo</label>
+                    <input id="drv-reg-name" type="text" placeholder="Nombre y apellidos"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-yellow-400" />
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Número de teléfono</label>
+                    <input id="drv-reg-phone" type="tel" placeholder="656-000-0000"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-yellow-400" />
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Contraseña</label>
+                    <input id="drv-reg-pass" type="password" placeholder="Contraseña de acceso"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-yellow-400" />
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Unidad a registrar</label>
+                    <select id="drv-reg-unit" class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs font-semibold text-white">
+                      <option value="Moto">Moto</option>
+                      <option value="Carro">Carro</option>
+                      <option value="Troca">Troca</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1">Documentación (INE, Licencia, Tarjeta Circulación)</label>
+                    <input id="drv-reg-docs" type="text" placeholder="Folio de licencia / placas o notas para adjuntar por correo"
+                      class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-yellow-400" />
+                  </div>
+
+                  <button type="submit"
+                    class="w-full py-3 rounded-2xl bg-yellow-400 text-slate-950 font-black text-sm shadow-lg">
+                    Enviar Documentación por Correo
+                  </button>
+                </form>
+              `}
+            </div>
+
+            <!-- Accesos directos con perfil único de muestra -->
+            <div class="bg-[#111827]/70 border border-slate-800/80 rounded-2xl p-3 space-y-2">
+              <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Acceso directo (1 perfil de muestra por rol)</div>
+              <div class="grid grid-cols-2 gap-1.5">
                 <button type="button" onclick="quickAccessRole('cliente')"
-                  class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-amber-300 text-left">
+                  class="px-2.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-[11px] font-semibold text-amber-300 text-left">
                   Acceso Cliente
                 </button>
                 <button type="button" onclick="quickAccessRole('restaurante')"
-                  class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-orange-300 text-left">
-                  Acceso Restaurante / Corresponsal
+                  class="px-2.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-[11px] font-semibold text-orange-300 text-left">
+                  Acceso Restaurante
                 </button>
                 <button type="button" onclick="quickAccessRole('repartidor')"
-                  class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-yellow-300 text-left">
+                  class="px-2.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-[11px] font-semibold text-yellow-300 text-left">
                   Acceso Repartidor
                 </button>
                 <button type="button" onclick="quickAccessRole('envio')"
-                  class="px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-emerald-300 text-left">
+                  class="px-2.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-[11px] font-semibold text-emerald-300 text-left">
                   Acceso EnvíoJRZ
-                </button>
-                <button type="button" onclick="quickAccessRole('admin')"
-                  class="col-span-2 px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-xs font-semibold text-purple-300 text-center">
-                  Acceso Administración
                 </button>
               </div>
             </div>
           </div>
 
-          <div class="text-center text-[11px] text-slate-500 pt-4">
+          <div class="text-center text-[10px] text-slate-500 pt-3">
             EnvíoJRZ &amp; El Honesto Food · Ciudad Juárez
           </div>
         </main>
@@ -842,39 +1244,57 @@
 
       if (state.foodSubView === 'tracking') {
         const order = state.orders.find(o => o.id === state.activeOrderId) || state.orders.find(o => o.type === 'food');
+        const messages = Array.isArray(order?.messages) ? order.messages : [];
         return `
-          <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
-            <button type="button" onclick="state.foodSubView='feed'; render()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
-              ← Restaurantes
+          <header class="px-4 pt-4 pb-3 flex items-center justify-between border-b border-slate-800 bg-[#0d1424] shrink-0">
+            <button type="button" onclick="goBack()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+              ← Atrás
             </button>
             <span class="text-xs font-black text-amber-400">Orden ${order.id}</span>
-            <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            <button type="button" onclick="pushNavState({ view: 'home', foodSubView: 'feed' })" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
               Inicio
             </button>
           </header>
 
-          <main class="flex-1 p-4 space-y-4 overflow-y-auto">
-            <div class="rounded-3xl bg-gradient-to-r from-amber-500/20 to-orange-500/10 border border-amber-500/40 p-4 flex items-center justify-between gap-3">
+          <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar">
+            ${order.driverArriving && order.status !== 'entregado' ? `
+              <div class="rounded-2xl bg-emerald-500/20 border-2 border-emerald-400 p-3 flex items-center gap-3">
+                <span class="text-xl">🛵</span>
+                <div>
+                  <div class="text-xs font-black text-emerald-300 uppercase">¡Tu repartidor está a punto de llegar! (${order.driverArrivingAt})</div>
+                  <div class="text-[11px] text-slate-200 mt-0.5">Ten a la mano tu PIN de 4 dígitos para recibir tu pedido.</div>
+                </div>
+              </div>
+            ` : ''}
+
+            ${order.readyForPickup && order.status === 'preparando' ? `
+              <div class="rounded-2xl bg-amber-500/20 border border-amber-400/60 p-3 flex items-center gap-2.5">
+                <span class="text-lg">🔔</span>
+                <div class="text-xs font-bold text-amber-200">¡Tu pedido ya está listo para entrega en ${order.storeName}!</div>
+              </div>
+            ` : ''}
+
+            <div class="rounded-3xl bg-gradient-to-r from-amber-500/20 to-orange-500/10 border border-amber-500/40 p-3.5 flex items-center justify-between gap-3">
               <div>
                 <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-400">Código de Recepción</div>
                 <div class="text-sm font-black text-white mt-0.5">PIN de entrega de 4 dígitos</div>
-                <div class="text-xs text-slate-300 mt-1">Comparte este código al repartidor cuando llegue a tu domicilio.</div>
+                <div class="text-[11px] text-slate-300 mt-0.5">Comparte este código al repartidor cuando llegue a tu domicilio.</div>
               </div>
-              <div class="bg-[#090d16] border-2 border-amber-400 rounded-2xl px-4 py-2.5 text-center shrink-0">
+              <div class="bg-[#090d16] border-2 border-amber-400 rounded-2xl px-3.5 py-2 text-center shrink-0">
                 <div class="text-[9px] font-bold text-slate-400">PIN</div>
-                <div class="text-2xl font-black tracking-widest text-amber-400">${order.pin}</div>
+                <div class="text-xl font-black tracking-widest text-amber-400">${order.pin}</div>
               </div>
             </div>
 
-            <div class="bg-[#111827] border border-slate-800 rounded-3xl p-4 space-y-3">
+            <div class="bg-[#111827] border border-slate-800 rounded-3xl p-3.5 space-y-2.5">
               <div class="flex items-center justify-between">
                 <div>
                   <div class="text-xs text-slate-400">${order.storeName}</div>
-                  <div class="text-base font-black text-white">
-                    ${order.status === 'entregado' ? 'Pedido Entregado' : order.status === 'en_ruta' ? 'Repartidor en camino' : 'Preparando tu orden'}
+                  <div class="text-sm font-black text-white">
+                    ${order.status === 'entregado' ? 'Pedido Entregado' : order.status === 'en_ruta' ? 'Repartidor en camino' : order.readyForPickup ? 'Listo para entrega' : 'Preparando tu orden'}
                   </div>
                 </div>
-                <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
+                <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
                   ${order.unitAssigned}
                 </span>
               </div>
@@ -894,11 +1314,43 @@
                 </div>
               </div>
 
-              <div class="pt-2 border-t border-slate-800 text-xs space-y-1.5 text-slate-300">
+              <div class="pt-2 border-t border-slate-800 text-xs space-y-1 text-slate-300">
                 <div class="flex justify-between"><span class="text-slate-400">Dirección:</span><span class="font-semibold text-right">${order.address}</span></div>
                 <div class="flex justify-between"><span class="text-slate-400">Distancia estimada:</span><span class="font-semibold">${order.distanceKm.toFixed(1)} km</span></div>
                 <div class="flex justify-between"><span class="text-slate-400">Carga del pedido:</span><span class="font-semibold">${order.totalPoints} pts (${order.unitAssigned})</span></div>
-                <div class="flex justify-between"><span class="text-slate-400">Total pagado (Tarjeta):</span><span class="font-black text-amber-400">${formatMXN(order.foodSubtotal + order.shippingFee + order.tip + order.riskBonus)}</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Total pagado (Mercado Pago):</span><span class="font-black text-amber-400">${formatMXN(order.foodSubtotal + order.shippingFee + order.tip + order.riskBonus)}</span></div>
+              </div>
+            </div>
+
+            <!-- Chat interno Usuario ↔ Conductor -->
+            <div class="bg-[#111827] border border-slate-800 rounded-3xl p-3.5 space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-black text-white">💬 Chat directo con el conductor</span>
+                <span class="text-[10px] font-bold text-emerald-400">En vivo</span>
+              </div>
+
+              <div class="max-h-36 overflow-y-auto space-y-2 bg-[#090d16] border border-slate-800 rounded-2xl p-2.5">
+                ${messages.length === 0
+                  ? '<div class="text-[11px] text-slate-500 text-center py-2">Escribe un mensaje para coordinar la entrega con tu repartidor.</div>'
+                  : messages.map(m => `
+                      <div class="flex flex-col ${m.sender === 'Cliente' ? 'items-end' : 'items-start'}">
+                        <div class="px-3 py-1.5 rounded-2xl text-xs max-w-[85%] ${m.sender === 'Cliente' ? 'bg-amber-500 text-slate-950 font-semibold' : 'bg-slate-800 text-slate-100'}">
+                          ${m.text}
+                        </div>
+                        <span class="text-[9px] text-slate-500 mt-0.5">${m.sender} · ${m.time}</span>
+                      </div>
+                    `).join('')
+                }
+              </div>
+
+              <div class="flex gap-2">
+                <input id="client-chat-input-${order.id}" type="text" placeholder="Ej. Ya salí al portón..."
+                  onkeydown="if(event.key==='Enter'){ sendOrderChatMessage('${order.id}', 'client-chat-input-${order.id}', 'Cliente'); }"
+                  class="flex-1 rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500" />
+                <button type="button" onclick="sendOrderChatMessage('${order.id}', 'client-chat-input-${order.id}', 'Cliente')"
+                  class="px-3.5 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black">
+                  Enviar
+                </button>
               </div>
             </div>
           </main>
@@ -907,18 +1359,18 @@
 
       if (state.foodSubView === 'checkout') {
         return `
-          <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
-            <button type="button" onclick="state.foodSubView='store'; render()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
-              ← Menú
+          <header class="px-4 pt-4 pb-3 flex items-center justify-between border-b border-slate-800 bg-[#0d1424] shrink-0">
+            <button type="button" onclick="goBack()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+              ← Atrás
             </button>
             <span class="text-sm font-black text-white">Tu Pedido</span>
-            <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            <button type="button" onclick="pushNavState({ view: 'home', foodSubView: 'feed' })" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
               Inicio
             </button>
           </header>
 
-          <main class="flex-1 p-4 space-y-4 overflow-y-auto pb-8">
-            <div class="rounded-2xl bg-amber-500/10 border border-amber-500/35 p-3.5">
+          <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar pb-6">
+            <div class="rounded-2xl bg-amber-500/10 border border-amber-500/35 p-3">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-extrabold text-amber-300">🚚 Unidad asignada: ${totals.tier.unit}</span>
                 <span class="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 text-[11px] font-bold">${totals.totalPoints} pts carga</span>
@@ -928,24 +1380,24 @@
               </p>
             </div>
 
-            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2">
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-bold text-slate-200">Distancia estimada de entrega</span>
                 <span class="px-2.5 py-0.5 rounded-full bg-slate-800 text-amber-400 text-xs font-black">${totals.dist.toFixed(1)} km</span>
               </div>
               <input type="range" min="1.0" max="12.0" step="0.5" value="${totals.dist}"
                 oninput="state.distanceKm=parseFloat(this.value); render()" class="w-full cursor-pointer" />
-              <div class="flex justify-between text-[11px] text-slate-400">
+              <div class="flex justify-between text-[10px] text-slate-400">
                 <span>1.0 km</span>
                 <span>Tarifa base hasta 3.0 km ($40.00)</span>
                 <span>12.0 km</span>
               </div>
             </div>
 
-            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-extrabold text-white">${state.cart[0]?.storeName || 'Platillos seleccionados'}</span>
-                <button type="button" onclick="state.foodSubView='store'; render()" class="text-xs font-bold text-amber-400">+ Agregar más</button>
+                <button type="button" onclick="goBack()" class="text-xs font-bold text-amber-400">+ Agregar más</button>
               </div>
               ${state.cart.map(c => `
                 <div class="flex items-center justify-between bg-[#090d16] border border-slate-800 rounded-xl p-2.5 gap-2">
@@ -962,28 +1414,55 @@
               `).join('')}
             </div>
 
-            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-3">
+            <!-- Dirección establecida vs. dirección ajena bajo responsabilidad del usuario -->
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2.5">
               <div>
-                <label class="block text-[11px] font-bold text-slate-400 mb-1">Dirección de entrega</label>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="text-[11px] font-bold text-slate-400">Dirección establecida del perfil</label>
+                  <span class="text-[10px] font-bold text-emerald-400">Cuenta verificada</span>
+                </div>
                 <input type="text" value="${state.session.address}" onchange="state.session.address=this.value"
-                  class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500" />
+                  ${state.session.useExternalAddress ? 'disabled' : ''}
+                  class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500 disabled:opacity-50" />
               </div>
+
+              <label class="flex items-center justify-between bg-[#090d16] border border-slate-800 rounded-xl p-2.5 cursor-pointer">
+                <span class="text-xs font-bold text-amber-300">Enviar a otra dirección ajena (terceros)</span>
+                <input type="checkbox" ${state.session.useExternalAddress ? 'checked' : ''}
+                  onchange="state.session.useExternalAddress=this.checked; render()" class="w-4 h-4 accent-amber-500" />
+              </label>
+
+              ${state.session.useExternalAddress ? `
+                <div class="space-y-2 bg-[#090d16] border border-amber-500/40 rounded-xl p-3">
+                  <label class="block text-[11px] font-bold text-amber-300">Nueva dirección de entrega</label>
+                  <input type="text" value="${state.session.externalAddress}" oninput="state.session.externalAddress=this.value"
+                    placeholder="Calle, número, colonia y referencia"
+                    class="w-full rounded-xl bg-[#111827] border border-slate-700 px-3 py-2 text-xs text-white outline-none focus:border-amber-500" />
+                  <label class="flex items-start gap-2 pt-1 cursor-pointer">
+                    <input type="checkbox" ${state.session.externalResponsibilityAccepted ? 'checked' : ''}
+                      onchange="state.session.externalResponsibilityAccepted=this.checked" class="w-4 h-4 mt-0.5 accent-amber-500 shrink-0" />
+                    <span class="text-[11px] text-slate-300 leading-snug">
+                      Acepto la <strong>responsabilidad completa</strong> por esta entrega realizada fuera de mi dirección establecida.
+                    </span>
+                  </label>
+                </div>
+              ` : ''}
 
               <div>
                 <div class="flex items-center justify-between mb-1">
-                  <span class="text-[11px] font-bold text-slate-400">Pago 100% Tarjeta Digital</span>
-                  <span class="text-[10px] font-extrabold text-emerald-400">Cero Efectivo</span>
+                  <span class="text-[11px] font-bold text-slate-400">Pasarela de Pago Digital</span>
+                  <span class="text-[10px] font-extrabold text-sky-400">Mercado Pago · Cero Efectivo</span>
                 </div>
                 <select onchange="state.paymentCard=this.value"
                   class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs font-semibold text-white outline-none">
-                  <option ${state.paymentCard === 'Visa Digital •••• 4829' ? 'selected' : ''}>Visa Digital •••• 4829</option>
-                  <option ${state.paymentCard === 'Mastercard •••• 9102' ? 'selected' : ''}>Mastercard •••• 9102</option>
-                  <option ${state.paymentCard === 'Apple Pay / Google Pay' ? 'selected' : ''}>Apple Pay / Google Pay</option>
+                  <option ${state.paymentCard === 'Mercado Pago · Tarjeta Digital •••• 4829' ? 'selected' : ''}>Mercado Pago · Tarjeta Digital •••• 4829</option>
+                  <option ${state.paymentCard === 'Mercado Pago · Saldo / Débito' ? 'selected' : ''}>Mercado Pago · Saldo / Débito</option>
+                  <option ${state.paymentCard === 'Mercado Pago · Crédito' ? 'selected' : ''}>Mercado Pago · Crédito</option>
                 </select>
               </div>
             </div>
 
-            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-3">
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2.5">
               <div class="text-xs font-bold text-white">Propina opcional</div>
               <div class="grid grid-cols-5 gap-1.5">
                 ${[0, 10, 15, 20, 'custom'].map(opt => `
@@ -1012,7 +1491,7 @@
               </label>
             </div>
 
-            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-2 text-xs">
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-1.5 text-xs">
               <div class="flex justify-between text-slate-400">
                 <span>Subtotal platillos (${totals.count} art.):</span>
                 <span class="font-bold text-white">${formatMXN(totals.foodSubtotal)}</span>
@@ -1032,14 +1511,14 @@
                 </div>
               ` : ''}
 
-              <div class="flex justify-between items-center text-base font-black pt-2.5 border-t border-slate-800">
+              <div class="flex justify-between items-center text-sm font-black pt-2 border-t border-slate-800">
                 <span>Total a pagar</span>
                 <span class="text-amber-400">${formatMXN(totals.grandTotal)}</span>
               </div>
 
               <button type="button" onclick="placeFoodOrder()"
-                class="w-full mt-2 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm shadow-lg active:scale-[0.99] transition">
-                Confirmar y Pagar (${formatMXN(totals.grandTotal)})
+                class="w-full mt-2 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm shadow-lg active:scale-[0.99] transition">
+                Pagar con Mercado Pago (${formatMXN(totals.grandTotal)})
               </button>
             </div>
           </main>
@@ -1049,30 +1528,30 @@
       if (state.foodSubView === 'store') {
         const store = state.stores.find(s => s.id === state.selectedStoreId) || state.stores[0];
         return `
-          <div class="flex-1 flex flex-col relative pb-20">
-            <div class="bg-gradient-to-br ${store.gradient} p-4 pb-5">
+          <div class="flex-1 flex flex-col min-h-0 relative">
+            <div class="bg-gradient-to-br ${store.gradient} px-4 pt-4 pb-4 shrink-0">
               <div class="flex items-center justify-between">
-                <button type="button" onclick="state.foodSubView='feed'; render()"
-                  class="w-9 h-9 rounded-full bg-black/50 text-white font-black flex items-center justify-center">←</button>
+                <button type="button" onclick="goBack()"
+                  class="px-3 py-1.5 rounded-xl bg-black/50 text-white text-xs font-black flex items-center justify-center">← Atrás</button>
                 <span class="px-3 py-1 rounded-full bg-black/50 text-white text-xs font-bold">⏱️ ${store.eta}</span>
               </div>
-              <div class="flex items-end justify-between mt-4">
+              <div class="flex items-end justify-between mt-3">
                 <div>
                   <span class="px-2.5 py-0.5 rounded-full bg-black/45 text-amber-200 text-[10px] font-bold">★ ${store.rating} · ${store.corridor}</span>
-                  <h2 class="text-xl font-black text-white mt-1">${store.name}</h2>
+                  <h2 class="text-lg font-black text-white mt-1">${store.name}</h2>
                 </div>
-                <span class="text-5xl">${store.emoji}</span>
+                <span class="text-4xl">${store.emoji}</span>
               </div>
             </div>
 
-            <main class="p-4 space-y-3 overflow-y-auto">
+            <main class="flex-1 p-4 space-y-2.5 overflow-y-auto no-scrollbar pb-20">
               <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Menú disponible</div>
               ${store.items.map(item => {
                 const inCart = state.cart.find(c => c.itemId === item.id);
                 return `
-                  <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                  <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3">
                     <div class="min-w-0">
-                      <div class="flex flex-wrap gap-1.5 mb-1.5">
+                      <div class="flex flex-wrap gap-1.5 mb-1">
                         <span class="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[10px] font-bold">
                           ⚖️ ${item.loadLabel}
                         </span>
@@ -1080,9 +1559,9 @@
                           ${item.thermal === 'fria' ? '❄️ Fría' : '🔥 Caliente'}
                         </span>
                       </div>
-                      <div class="text-sm font-extrabold text-white">${item.name}</div>
-                      <p class="text-xs text-slate-400 mt-0.5 leading-snug">${item.desc}</p>
-                      <div class="text-sm font-black text-emerald-400 mt-2">${formatMXN(item.price)}</div>
+                      <div class="text-xs font-extrabold text-white">${item.name}</div>
+                      <p class="text-[11px] text-slate-400 mt-0.5 leading-snug">${item.desc}</p>
+                      <div class="text-xs font-black text-emerald-400 mt-1.5">${formatMXN(item.price)}</div>
                     </div>
 
                     <div class="shrink-0">
@@ -1105,9 +1584,9 @@
             </main>
 
             ${totals.count > 0 ? `
-              <button type="button" onclick="state.foodSubView='checkout'; render()"
-                class="fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-[408px] py-3.5 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm flex items-center justify-between shadow-2xl">
-                <span class="bg-black/15 px-2.5 py-1 rounded-xl text-xs">Ver carrito · ${totals.count} art. (${totals.totalPoints} pts)</span>
+              <button type="button" onclick="pushNavState({ view: 'food', foodSubView: 'checkout' })"
+                class="absolute bottom-3 left-1/2 -translate-x-1/2 w-[92%] py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-xs flex items-center justify-between shadow-2xl">
+                <span class="bg-black/15 px-2.5 py-1 rounded-xl">Ver carrito · ${totals.count} art. (${totals.totalPoints} pts)</span>
                 <span>${formatMXN(totals.foodSubtotal)}</span>
               </button>
             ` : ''}
@@ -1130,14 +1609,17 @@
       const activeFoodOrder = state.orders.find(o => o.type === 'food' && o.status !== 'entregado');
 
       return `
-        <header class="px-4 py-3 border-b border-slate-800 bg-[#0d1424] space-y-2.5">
+        <header class="px-4 pt-4 pb-3 border-b border-slate-800 bg-[#0d1424] space-y-2 shrink-0">
           <div class="flex items-center justify-between gap-2">
+            <button type="button" onclick="goBack()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 shrink-0">
+              ← Atrás
+            </button>
             <div class="min-w-0 flex-1">
-              <div class="text-[10px] font-extrabold uppercase text-amber-400">Entregar en Ciudad Juárez</div>
+              <div class="text-[10px] font-extrabold uppercase text-amber-400">Entregar a ${state.session.userName}</div>
               <input type="text" value="${state.session.address}" onchange="state.session.address=this.value"
                 class="w-full bg-transparent text-xs font-bold text-white outline-none truncate" />
             </div>
-            <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 shrink-0">
+            <button type="button" onclick="pushNavState({ view: 'home', foodSubView: 'feed' })" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 shrink-0">
               Inicio
             </button>
           </div>
@@ -1146,51 +1628,53 @@
             class="w-full rounded-2xl bg-[#090d16] border border-slate-800 px-3.5 py-2 text-xs text-white outline-none focus:border-amber-500" />
         </header>
 
-        <main class="flex-1 p-4 space-y-4 overflow-y-auto pb-24">
+        <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar pb-20">
           ${activeFoodOrder ? `
-            <button type="button" onclick="state.activeOrderId='${activeFoodOrder.id}'; state.foodSubView='tracking'; render()"
+            <button type="button" onclick="state.activeOrderId='${activeFoodOrder.id}'; pushNavState({ view: 'food', foodSubView: 'tracking' })"
               class="w-full text-left rounded-2xl bg-emerald-500/15 border border-emerald-500/40 p-3 flex items-center justify-between">
               <div>
-                <div class="text-[10px] font-black uppercase text-emerald-400">Pedido en curso · PIN ${activeFoodOrder.pin}</div>
+                <div class="text-[10px] font-black uppercase text-emerald-400">
+                  Pedido en curso · PIN ${activeFoodOrder.pin} ${activeFoodOrder.driverArriving ? '· ¡Por llegar!' : activeFoodOrder.readyForPickup ? '· ¡Listo!' : ''}
+                </div>
                 <div class="text-xs font-bold text-white mt-0.5">${activeFoodOrder.storeName}</div>
               </div>
-              <span class="text-xs font-black text-emerald-300">Ver estado →</span>
+              <span class="text-xs font-black text-emerald-300">Ver estado / Chat →</span>
             </button>
           ` : ''}
 
           <div class="flex gap-2 overflow-x-auto no-scrollbar">
             ${categories.map(cat => `
               <button type="button" onclick="state.foodCategory='${cat}'; render()"
-                class="px-3 py-2 rounded-2xl border text-xs font-bold shrink-0 flex items-center gap-1.5 ${state.foodCategory === cat ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-[#111827] border-slate-800 text-slate-400'}">
+                class="px-3 py-1.5 rounded-2xl border text-xs font-bold shrink-0 flex items-center gap-1.5 ${state.foodCategory === cat ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-[#111827] border-slate-800 text-slate-400'}">
                 <span>${catIcons[cat]}</span>
                 <span>${cat}</span>
               </button>
             `).join('')}
           </div>
 
-          <div class="space-y-3.5">
+          <div class="space-y-3">
             <div class="flex items-center justify-between">
-              <h2 class="text-sm font-black text-white">Restaurantes locales (${filteredStores.length})</h2>
-              <span class="text-[11px] font-semibold text-slate-400">Envío desde $40.00 MXN</span>
+              <h2 class="text-xs font-black text-white">Restaurantes locales (${filteredStores.length})</h2>
+              <span class="text-[10px] font-semibold text-slate-400">Envío desde $40.00 MXN</span>
             </div>
 
             ${filteredStores.map(st => `
               <div onclick="openRestaurant('${st.id}')"
                 class="rounded-3xl bg-[#111827] border border-slate-800 overflow-hidden cursor-pointer active:scale-[0.99] transition">
-                <div class="h-28 bg-gradient-to-br ${st.gradient} p-3.5 flex flex-col justify-between">
+                <div class="h-24 bg-gradient-to-br ${st.gradient} p-3 flex flex-col justify-between">
                   <div class="flex justify-between items-center">
                     <span class="px-2.5 py-0.5 rounded-full bg-black/55 text-[10px] font-bold text-white">${st.corridor}</span>
                     <span class="px-2.5 py-0.5 rounded-full bg-black/55 text-[10px] font-bold text-amber-300">★ ${st.rating}</span>
                   </div>
                   <div class="flex justify-between items-end">
-                    <span class="px-2.5 py-1 rounded-xl bg-black/55 text-[11px] font-bold text-white">⏱️ ${st.eta}</span>
-                    <span class="text-4xl">${st.emoji}</span>
+                    <span class="px-2.5 py-0.5 rounded-xl bg-black/55 text-[10px] font-bold text-white">⏱️ ${st.eta}</span>
+                    <span class="text-3xl">${st.emoji}</span>
                   </div>
                 </div>
-                <div class="p-3.5 flex items-center justify-between">
+                <div class="p-3 flex items-center justify-between">
                   <div>
                     <h3 class="text-sm font-black text-white">${st.name}</h3>
-                    <div class="text-xs text-slate-400 mt-0.5">${st.category} · Pago digital · PIN 4 dígitos</div>
+                    <div class="text-[11px] text-slate-400 mt-0.5">${st.category} · Mercado Pago · PIN 4 dígitos</div>
                   </div>
                   <span class="text-xs font-extrabold text-amber-400">Ver menú →</span>
                 </div>
@@ -1200,9 +1684,9 @@
         </main>
 
         ${totals.count > 0 ? `
-          <button type="button" onclick="state.foodSubView='checkout'; render()"
-            class="fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-[408px] py-3.5 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm flex items-center justify-between shadow-2xl">
-            <span class="bg-black/15 px-2.5 py-1 rounded-xl text-xs">Ver carrito · ${totals.count} art. (${totals.totalPoints} pts)</span>
+          <button type="button" onclick="pushNavState({ view: 'food', foodSubView: 'checkout' })"
+            class="absolute bottom-3 left-1/2 -translate-x-1/2 w-[92%] py-3 px-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-xs flex items-center justify-between shadow-2xl">
+            <span class="bg-black/15 px-2.5 py-1 rounded-xl">Ver carrito · ${totals.count} art. (${totals.totalPoints} pts)</span>
             <span>${formatMXN(totals.foodSubtotal)}</span>
           </button>
         ` : ''}
@@ -1210,44 +1694,47 @@
     }
 
     // =========================================================================
-    // PANTALLA 4: RESTAURANTE / CORRESPONSAL (85% LOCAL / 15% APP + PIN 4 DÍGITOS)
+    // PANTALLA 4: RESTAURANTE / CORRESPONSAL (85% LOCAL / 15% APP + LISTO + PIN)
     // =========================================================================
     function renderRestaurant() {
       const foodOrders = state.orders.filter(o => o.type === 'food');
       const totalLocal = foodOrders.reduce((s, o) => s + o.foodSubtotal * 0.85, 0);
 
       return `
-        <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
-          <div>
-            <div class="text-[10px] font-extrabold uppercase text-amber-400">Panel Restaurante / Corresponsal</div>
-            <div class="text-sm font-black text-white">Liquidación 85% Local / 15% App</div>
+        <header class="px-4 pt-4 pb-3 flex items-center justify-between border-b border-slate-800 bg-[#0d1424] shrink-0">
+          <button type="button" onclick="goBack()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            ← Atrás
+          </button>
+          <div class="text-center">
+            <div class="text-[10px] font-extrabold uppercase text-amber-400">Corresponsal / Restaurante</div>
+            <div class="text-xs font-black text-white">85% Local / 15% App</div>
           </div>
-          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+          <button type="button" onclick="pushNavState({ view: 'home' })" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
             Inicio
           </button>
         </header>
 
-        <main class="flex-1 p-4 space-y-4 overflow-y-auto">
-          <div class="rounded-3xl bg-[#111827] border border-amber-500/30 p-4 flex items-center justify-between">
+        <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar">
+          <div class="rounded-3xl bg-[#111827] border border-amber-500/30 p-3.5 flex items-center justify-between">
             <div>
               <div class="text-xs text-slate-400">Ingreso Neto Acumulado (85%)</div>
-              <div class="text-2xl font-black text-amber-400 mt-0.5">${formatMXN(totalLocal)}</div>
+              <div class="text-xl font-black text-amber-400 mt-0.5">${formatMXN(totalLocal)}</div>
             </div>
-            <span class="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-xs font-bold">100% Tarjeta</span>
+            <span class="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-300 text-xs font-bold">Mercado Pago</span>
           </div>
 
-          <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Pedidos recibidos (${foodOrders.length})</div>
+          <div class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Pedidos recibidos automáticamente (${foodOrders.length})</div>
 
           <div class="space-y-3">
             ${foodOrders.map(o => {
               const localNet = o.foodSubtotal * 0.85;
               const appCommission = o.foodSubtotal * 0.15;
               return `
-                <div class="bg-[#111827] border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-black text-amber-400">${o.id} · ${o.storeName}</span>
-                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${o.status === 'entregado' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}">
-                      ${o.status === 'entregado' ? 'Entregado' : 'Activo'}
+                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${o.status === 'entregado' ? 'bg-emerald-500/15 text-emerald-300' : o.readyForPickup ? 'bg-sky-500/15 text-sky-300' : 'bg-amber-500/15 text-amber-300'}">
+                      ${o.status === 'entregado' ? 'Entregado' : o.readyForPickup ? 'Aceptado / Listo' : 'En preparación'}
                     </span>
                   </div>
 
@@ -1256,20 +1743,32 @@
                     Carga: <strong class="text-white">${o.totalPoints} pts</strong> · Unidad asignada: <strong class="text-amber-300">${o.unitAssigned}</strong>
                   </div>
 
-                  <div class="bg-[#090d16] border border-slate-800 rounded-xl p-3 space-y-1.5 text-xs">
+                  <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 space-y-1 text-xs">
                     <div class="flex justify-between text-slate-400"><span>Monto total de comida:</span><strong class="text-white">${formatMXN(o.foodSubtotal)}</strong></div>
                     <div class="flex justify-between text-emerald-400"><span>Neto Restaurante (85%):</span><strong>${formatMXN(localNet)}</strong></div>
                     <div class="flex justify-between text-slate-400"><span>Comisión plataforma (15%):</span><span>${formatMXN(appCommission)}</span></div>
                   </div>
 
                   ${o.status !== 'entregado' ? `
-                    <div class="flex gap-2">
-                      <input id="rest-pin-${o.id}" type="text" maxlength="4" placeholder="PIN 4 dígitos (${o.pin})"
-                        class="flex-1 rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs font-black text-center tracking-widest text-white" />
-                      <button type="button" onclick="validateOrderPin('${o.id}', 'rest-pin-${o.id}', 'restaurant')"
-                        class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black">
-                        Validar PIN
-                      </button>
+                    <div class="space-y-2">
+                      ${!o.readyForPickup ? `
+                        <button type="button" onclick="markOrderReadyForDelivery('${o.id}')"
+                          class="w-full py-2.5 rounded-xl bg-sky-500 text-slate-950 text-xs font-black">
+                          🔔 Aceptar y Notificar Pedido Listo a Repartidores
+                        </button>
+                      ` : `
+                        <div class="text-[11px] font-bold text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-xl px-3 py-1.5 text-center">
+                          ✓ Notificación enviada a repartidores y cliente
+                        </div>
+                      `}
+                      <div class="flex gap-2">
+                        <input id="rest-pin-${o.id}" type="text" maxlength="4" placeholder="PIN 4 dígitos (${o.pin})"
+                          class="flex-1 rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs font-black text-center tracking-widest text-white" />
+                        <button type="button" onclick="validateOrderPin('${o.id}', 'rest-pin-${o.id}', 'restaurant')"
+                          class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black">
+                          Validar PIN
+                        </button>
+                      </div>
                     </div>
                   ` : `
                     <div class="text-xs font-bold text-emerald-400">✅ Entrega validada con PIN ${o.pin}</div>
@@ -1283,44 +1782,107 @@
     }
 
     // =========================================================================
-    // PANTALLA 5: REPARTIDOR (PASE CUATRIMESTRAL 75/25 + LOTES 4-6 + 87% CHICO)
+    // PANTALLA 5: REPARTIDOR (MAPA DE RESTAURANTES + PUSH + MAPA DIRECTO + CHAT)
     // =========================================================================
     function renderDriver() {
       const d = state.driver;
       const maxBatch = d.quadPassActive ? 6 : 3;
       const activeRoutes = state.orders.filter(o => o.status === 'en_ruta');
       const availableOrders = state.orders.filter(o => o.status === 'preparando');
+      const selectedRadarStore = state.stores.find(s => s.id === d.radarStoreId) || state.stores[0];
 
       return `
-        <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
-          <div>
+        <header class="px-4 pt-4 pb-3 flex items-center justify-between border-b border-slate-800 bg-[#0d1424] shrink-0">
+          <button type="button" onclick="goBack()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            ← Atrás
+          </button>
+          <div class="text-center">
             <div class="text-[10px] font-extrabold uppercase text-yellow-400">Portal Repartidor JRZ</div>
-            <div class="text-sm font-black text-white">${d.name}</div>
+            <div class="text-xs font-black text-white truncate max-w-[190px]">${d.name}</div>
           </div>
-          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+          <button type="button" onclick="pushNavState({ view: 'home' })" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
             Inicio
           </button>
         </header>
 
-        <main class="flex-1 p-4 space-y-4 overflow-y-auto">
-          <div class="bg-[#111827] border border-slate-800 rounded-3xl p-4 flex items-center justify-between">
-            <button type="button" onclick="state.driver.online=!state.driver.online; render()"
-              class="px-3.5 py-2 rounded-xl text-xs font-black ${d.online ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'}">
+        <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar">
+          <div class="bg-[#111827] border border-slate-800 rounded-3xl p-3.5 flex items-center justify-between">
+            <button type="button" onclick="state.driver.online=!state.driver.online; requestPushPermission(); render()"
+              class="px-3 py-2 rounded-xl text-xs font-black ${d.online ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'}">
               ${d.online ? '● Disponible en Ruta' : '○ Desconectado'}
             </button>
             <div class="text-right">
               <div class="text-[10px] text-slate-400">Ganancia acumulada hoy</div>
-              <div class="text-lg font-black text-yellow-400">${formatMXN(d.walletToday)}</div>
+              <div class="text-base font-black text-yellow-400">${formatMXN(d.walletToday)}</div>
             </div>
           </div>
 
-          <div class="rounded-3xl p-4 border ${d.quadPassActive ? 'bg-yellow-500/10 border-yellow-400/50' : 'bg-[#111827] border-slate-800'} space-y-3">
-            <div class="flex items-start justify-between gap-3">
+          <!-- MAPITA DE RESTAURANTES EN CIUDAD JUÁREZ PARA ESPERA EN DASHBOARD -->
+          <div class="bg-[#111827] border border-slate-800 rounded-3xl p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="text-[10px] font-extrabold uppercase text-sky-400">Radar Ciudad Juárez · Restaurantes</div>
+                <div class="text-xs font-black text-white">Zonas activas mientras esperas viaje</div>
+              </div>
+              <button type="button" onclick="openDestinationInMaps('${selectedRadarStore.name}, ${selectedRadarStore.corridor}')"
+                class="px-2.5 py-1 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-black">
+                Ver en Google Maps
+              </button>
+            </div>
+
+            <!-- Mapa esquemático interactivo de corredores de Ciudad Juárez -->
+            <div class="relative h-36 rounded-2xl bg-[#070b14] border border-slate-800 overflow-hidden">
+              <!-- Vialidades principales de referencia -->
+              <svg class="absolute inset-0 w-full h-full opacity-35" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <line x1="10" y1="20" x2="92" y2="82" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="2,2" />
+                <line x1="15" y1="75" x2="88" y2="18" stroke="#f59e0b" stroke-width="1.1" />
+                <line x1="55" y1="8" x2="78" y2="92" stroke="#10b981" stroke-width="1.1" />
+                <circle cx="48" cy="52" r="24" fill="none" stroke="#334155" stroke-width="0.6" />
+                <circle cx="48" cy="52" r="42" fill="none" stroke="#1e293b" stroke-width="0.6" />
+              </svg>
+
+              <div class="absolute top-2 left-2.5 text-[9px] font-bold text-slate-500">Av. Tecnológico · Gómez Morín · Las Torres</div>
+
+              <!-- Posición actual del repartidor -->
+              <div style="left: 48%; top: 52%;" class="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
+                <span class="w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-slate-950 radar-pulse"></span>
+                <span class="text-[9px] font-black text-emerald-300 bg-slate-950/85 px-1.5 rounded mt-0.5">Tú</span>
+              </div>
+
+              <!-- Pines de Restaurantes Locales -->
+              ${state.stores.map(st => {
+                const hasPending = availableOrders.some(o => o.storeName === st.name);
+                const isSelected = st.id === selectedRadarStore.id;
+                return `
+                  <button type="button" onclick="state.driver.radarStoreId='${st.id}'; render()"
+                    style="left: ${st.mapX}%; top: ${st.mapY}%;"
+                    class="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center group">
+                    <span class="px-1.5 py-0.5 rounded-full text-xs shadow-lg border ${hasPending ? 'bg-amber-500 text-slate-950 border-white font-black animate-bounce' : isSelected ? 'bg-sky-500 text-slate-950 border-white' : 'bg-slate-900/95 text-white border-slate-700'}">
+                      ${st.emoji}
+                    </span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <div class="flex items-center justify-between bg-[#090d16] border border-slate-800 rounded-xl px-3 py-2">
+              <div class="min-w-0">
+                <div class="text-xs font-black text-white truncate">${selectedRadarStore.emoji} ${selectedRadarStore.name}</div>
+                <div class="text-[10px] text-slate-400 truncate">${selectedRadarStore.corridor}</div>
+              </div>
+              <span class="text-[10px] font-bold ${availableOrders.some(o => o.storeName === selectedRadarStore.name) ? 'text-amber-400' : 'text-slate-400'} shrink-0">
+                ${availableOrders.some(o => o.storeName === selectedRadarStore.name) ? '● Pedido activo' : 'En espera'}
+              </span>
+            </div>
+          </div>
+
+          <div class="rounded-3xl p-3.5 border ${d.quadPassActive ? 'bg-yellow-500/10 border-yellow-400/50' : 'bg-[#111827] border-slate-800'} space-y-2.5">
+            <div class="flex items-start justify-between gap-2.5">
               <div>
                 <span class="px-2.5 py-0.5 rounded-full bg-yellow-400/20 text-yellow-300 text-[10px] font-extrabold">
                   Pase Cuatrimestral · $400.00 MXN / 4 meses
                 </span>
-                <div class="text-sm font-black text-white mt-1.5">
+                <div class="text-xs font-black text-white mt-1.5">
                   ${d.quadPassActive ? 'Pase Activo: 75% en escalones mayores + Lotes de 4 a 6 pedidos' : 'Esquema Estándar: 70% en escalones mayores (máx. 3 pedidos)'}
                 </div>
                 <p class="text-[11px] text-slate-300 mt-1">
@@ -1333,19 +1895,19 @@
               </button>
             </div>
 
-            <div class="bg-[#090d16] border border-slate-800 rounded-2xl p-3 space-y-2">
-              <div class="text-[11px] font-bold text-slate-300">Criterio de agrupamiento en corredor (4 a 6 pedidos):</div>
+            <div class="bg-[#090d16] border border-slate-800 rounded-2xl p-2.5 space-y-2">
+              <div class="text-[10px] font-bold text-slate-300">Criterio de agrupamiento en corredor (4 a 6 pedidos):</div>
               <div class="grid grid-cols-2 gap-2">
                 <button type="button" onclick="state.driver.batchFilter='caliente'; render()"
-                  class="py-2 px-2 rounded-xl text-[11px] font-bold border ${d.batchFilter === 'caliente' ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-[#111827] border-slate-800 text-slate-400'}">
+                  class="py-1.5 px-2 rounded-xl text-[10px] font-bold border ${d.batchFilter === 'caliente' ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-[#111827] border-slate-800 text-slate-400'}">
                   🔥 Caliente · Rango corto
                 </button>
                 <button type="button" onclick="state.driver.batchFilter='fria'; render()"
-                  class="py-2 px-2 rounded-xl text-[11px] font-bold border ${d.batchFilter === 'fria' ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300' : 'bg-[#111827] border-slate-800 text-slate-400'}">
+                  class="py-1.5 px-2 rounded-xl text-[10px] font-bold border ${d.batchFilter === 'fria' ? 'bg-cyan-500/20 border-cyan-500 text-cyan-300' : 'bg-[#111827] border-slate-800 text-slate-400'}">
                   ❄️ Fría / Bebidas · Radio extendido
                 </button>
               </div>
-              <div class="text-[11px] text-slate-400">
+              <div class="text-[10px] text-slate-400">
                 ${d.batchFilter === 'caliente'
                   ? 'Comida caliente: agrupa hasta 4–6 entregas únicamente en rango corto (≤ 3.5 km) para conservar temperatura.'
                   : 'Comida fría y bebidas: permite radio extendido en el mismo corredor sin comprometer calidad.'}
@@ -1358,19 +1920,57 @@
               <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">En Ruta Activa (${activeRoutes.length}/${maxBatch})</div>
               ${activeRoutes.map(o => {
                 const econ = evaluateOrderEconomics(o, true);
+                const messages = Array.isArray(o.messages) ? o.messages : [];
                 return `
                   <div class="bg-[#111827] border border-emerald-500/40 rounded-2xl p-3.5 space-y-2.5">
                     <div class="flex justify-between items-start gap-2">
                       <div>
                         <div class="text-[11px] font-bold text-emerald-400">${o.id} · ${o.totalPoints} pts (${o.unitAssigned})</div>
                         <div class="text-xs font-black text-white mt-0.5">${o.summary}</div>
-                        <div class="text-[11px] text-slate-400 mt-0.5">${o.address}</div>
+                        <div class="text-[11px] text-slate-300 mt-0.5">📍 ${o.address}</div>
                       </div>
                       <div class="text-right shrink-0">
                         <div class="text-[10px] text-slate-400">Tu ganancia (${Math.round(econ.driverShipPct * 100)}%)</div>
                         <div class="text-sm font-black text-yellow-400">${formatMXN(econ.driverTotal)}</div>
                       </div>
                     </div>
+
+                    <!-- Botones de Mapa Directo + Estoy a punto de llegar -->
+                    <div class="grid grid-cols-2 gap-2">
+                      <button type="button" onclick="openDestinationInMaps('${o.address.replace(/'/g, "\\'")}')"
+                        class="py-2 px-2 rounded-xl bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[11px] font-black flex items-center justify-center gap-1">
+                        🗺️ Abrir Mapa
+                      </button>
+                      <button type="button" onclick="markDriverArriving('${o.id}')"
+                        class="py-2 px-2 rounded-xl ${o.driverArriving ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-300' : 'bg-amber-500 text-slate-950'} text-[11px] font-black flex items-center justify-center gap-1">
+                        ${o.driverArriving ? `✓ Avisado (${o.driverArrivingAt})` : '📍 Estoy a punto de llegar'}
+                      </button>
+                    </div>
+
+                    <!-- Chat interno Repartidor ↔ Cliente -->
+                    <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 space-y-2">
+                      <div class="text-[10px] font-bold text-slate-400 uppercase">💬 Mensajes con el usuario</div>
+                      <div class="max-h-24 overflow-y-auto space-y-1">
+                        ${messages.length === 0
+                          ? '<div class="text-[10px] text-slate-500">Sin mensajes todavía.</div>'
+                          : messages.map(m => `
+                              <div class="text-[11px] ${m.sender === 'Repartidor' ? 'text-yellow-300 text-right' : 'text-slate-200'}">
+                                <strong>${m.sender}:</strong> ${m.text} <span class="text-[9px] text-slate-500">(${m.time})</span>
+                              </div>
+                            `).join('')
+                        }
+                      </div>
+                      <div class="flex gap-1.5">
+                        <input id="drv-chat-input-${o.id}" type="text" placeholder="Escribir al usuario..."
+                          onkeydown="if(event.key==='Enter'){ sendOrderChatMessage('${o.id}', 'drv-chat-input-${o.id}', 'Repartidor'); }"
+                          class="flex-1 rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-1.5 text-[11px] text-white outline-none" />
+                        <button type="button" onclick="sendOrderChatMessage('${o.id}', 'drv-chat-input-${o.id}', 'Repartidor')"
+                          class="px-2.5 py-1.5 rounded-lg bg-yellow-400 text-slate-950 text-[11px] font-black">
+                          Enviar
+                        </button>
+                      </div>
+                    </div>
+
                     <div class="flex gap-2">
                       <input id="drv-pin-${o.id}" type="text" maxlength="4" placeholder="PIN 4 dígitos (${o.pin})"
                         class="flex-1 rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs font-black text-center tracking-widest text-white" />
@@ -1396,10 +1996,11 @@
                       <div class="flex flex-wrap gap-1.5 mb-1">
                         <span class="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 text-[10px] font-bold">⚖️ ${o.totalPoints} pts · ${o.unitAssigned}</span>
                         <span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[10px] font-bold">${Math.round(econ.driverShipPct * 100)}% envío</span>
+                        ${o.readyForPickup ? '<span class="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 text-[10px] font-bold">🔔 Listo en local</span>' : ''}
                         ${o.riskBonus > 0 ? '<span class="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 text-[10px] font-bold">+$10 Riesgo</span>' : ''}
                       </div>
                       <div class="text-xs font-black text-white">${o.summary}</div>
-                      <div class="text-[11px] text-slate-400 mt-0.5">${o.address}</div>
+                      <div class="text-[11px] text-slate-400 mt-0.5">📍 ${o.address}</div>
                     </div>
                     <div class="text-right shrink-0">
                       <div class="text-[10px] text-slate-400">Ganas</div>
@@ -1408,7 +2009,7 @@
                   </div>
                   <button type="button" onclick="takeDriverOrder('${o.id}')"
                     class="w-full py-2.5 rounded-xl bg-yellow-400 text-slate-950 text-xs font-black">
-                    Aceptar en ruta (${activeRoutes.length}/${maxBatch})
+                    Aceptar en ruta y abrir mapa (${activeRoutes.length}/${maxBatch})
                   </button>
                 </div>
               `;
@@ -1434,38 +2035,41 @@
       const envioList = state.orders.filter(o => o.type === 'envio');
 
       return `
-        <header class="px-4 py-3.5 flex items-center justify-between border-b border-slate-800 bg-[#0d1424]">
-          <div>
+        <header class="px-4 pt-4 pb-3 flex items-center justify-between border-b border-slate-800 bg-[#0d1424] shrink-0">
+          <button type="button" onclick="goBack()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            ← Atrás
+          </button>
+          <div class="text-center">
             <div class="text-[10px] font-extrabold uppercase text-emerald-400">EnvíoJRZ · Ciudad Juárez</div>
-            <div class="text-sm font-black text-white">Paquetería, Mandados y Minifletes</div>
+            <div class="text-xs font-black text-white">Paquetería y Minifletes</div>
           </div>
-          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+          <button type="button" onclick="pushNavState({ view: 'home' })" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
             Inicio
           </button>
         </header>
 
-        <main class="flex-1 p-4 space-y-4 overflow-y-auto">
-          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-3">
+        <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar">
+          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2.5">
             <div class="text-xs font-extrabold text-white">Selecciona tipo de unidad</div>
             <div class="grid grid-cols-3 gap-2">
               <button type="button" onclick="state.envio.unit='moto'; state.envio.maniobras=false; render()"
-                class="p-2.5 rounded-xl border text-left ${state.envio.unit === 'moto' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-[#090d16] border-slate-800 text-slate-400'}">
+                class="p-2 rounded-xl border text-left ${state.envio.unit === 'moto' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-[#090d16] border-slate-800 text-slate-400'}">
                 <div class="text-xs font-black">🛵 Moto</div>
-                <div class="text-[11px] font-bold text-emerald-400 mt-1">$66.00 base</div>
+                <div class="text-[10px] font-bold text-emerald-400 mt-0.5">$66.00 base</div>
               </button>
               <button type="button" onclick="state.envio.unit='carro'; state.envio.maniobras=false; render()"
-                class="p-2.5 rounded-xl border text-left ${state.envio.unit === 'carro' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-[#090d16] border-slate-800 text-slate-400'}">
+                class="p-2 rounded-xl border text-left ${state.envio.unit === 'carro' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-[#090d16] border-slate-800 text-slate-400'}">
                 <div class="text-xs font-black">🚗 Carro</div>
-                <div class="text-[11px] font-bold text-emerald-400 mt-1">$110.00 base</div>
+                <div class="text-[10px] font-bold text-emerald-400 mt-0.5">$110.00 base</div>
               </button>
               <button type="button" onclick="state.envio.unit='troca'; render()"
-                class="p-2.5 rounded-xl border text-left ${state.envio.unit === 'troca' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-[#090d16] border-slate-800 text-slate-400'}">
+                class="p-2 rounded-xl border text-left ${state.envio.unit === 'troca' ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200' : 'bg-[#090d16] border-slate-800 text-slate-400'}">
                 <div class="text-xs font-black">🛻 Troca</div>
-                <div class="text-[11px] font-bold text-emerald-400 mt-1">$170.00 base</div>
+                <div class="text-[10px] font-bold text-emerald-400 mt-0.5">$170.00 base</div>
               </button>
             </div>
 
-            <div class="pt-1 space-y-1.5">
+            <div class="pt-1 space-y-1">
               <div class="flex justify-between text-xs">
                 <span class="text-slate-300 font-bold">Distancia del envío</span>
                 <span class="text-emerald-400 font-black">${dist.toFixed(1)} km</span>
@@ -1493,26 +2097,35 @@
             </label>
           </div>
 
-          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2">
             <input id="envio-origin" type="text" value="${state.envio.origin}" placeholder="Punto de recolección"
               class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white" />
             <input id="envio-dest" type="text" value="${state.envio.destination}" placeholder="Punto de entrega"
               class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white" />
             <input id="envio-desc" type="text" value="${state.envio.description}" placeholder="Descripción del paquete"
               class="w-full rounded-xl bg-[#090d16] border border-slate-700 px-3 py-2 text-xs text-white" />
+
+            <label class="flex items-start gap-2 bg-[#090d16] border border-slate-800 rounded-xl p-2.5 cursor-pointer">
+              <input id="envio-resp-check" type="checkbox" ${state.envio.externalResponsibility ? 'checked' : ''}
+                onchange="state.envio.externalResponsibility=this.checked" class="w-4 h-4 mt-0.5 accent-emerald-500 shrink-0" />
+              <span class="text-[11px] text-slate-300 leading-snug">
+                Si es un envío ajeno o dirección distinta a la establecida, asumo la <strong>responsabilidad completa</strong> del contenido y destino.
+              </span>
+            </label>
+
             <div class="flex items-center justify-between text-[11px] text-emerald-400 font-bold pt-1">
-              <span>💳 Pago Digital (${state.envio.card})</span>
+              <span>💳 ${state.envio.card}</span>
               <span>PIN de entrega 4 dígitos</span>
             </div>
           </div>
 
-          <div class="bg-[#111827] border border-emerald-500/40 rounded-2xl p-4 flex items-center justify-between">
+          <div class="bg-[#111827] border border-emerald-500/40 rounded-2xl p-3.5 flex items-center justify-between">
             <div>
               <div class="text-xs text-slate-400">Total del envío</div>
-              <div class="text-xl font-black text-emerald-400">${formatMXN(total)}</div>
+              <div class="text-lg font-black text-emerald-400">${formatMXN(total)}</div>
             </div>
             <button type="button" onclick="createEnvioOrder()"
-              class="px-4 py-3 rounded-2xl bg-emerald-500 text-slate-950 text-xs font-black shadow-lg">
+              class="px-4 py-2.5 rounded-2xl bg-emerald-500 text-slate-950 text-xs font-black shadow-lg">
               Solicitar Envío
             </button>
           </div>
@@ -1567,51 +2180,54 @@
       const turiFree30 = totalAppRevenue * 0.30;
 
       return `
-        <header class="px-4 py-3.5 flex items-center justify-between border-b border-purple-500/30 bg-[#0d1424]">
-          <div>
+        <header class="px-4 pt-4 pb-3 flex items-center justify-between border-b border-purple-500/30 bg-[#0d1424] shrink-0">
+          <button type="button" onclick="goBack()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200">
+            ← Atrás
+          </button>
+          <div class="text-center">
             <div class="text-[10px] font-extrabold uppercase text-purple-400">Administración y Finanzas</div>
-            <div class="text-sm font-black text-white">Control Operativo · Ciudad Juárez</div>
+            <div class="text-xs font-black text-white">Control Operativo · Juárez</div>
           </div>
-          <button type="button" onclick="navigate('home')" class="px-3 py-1.5 rounded-xl bg-purple-500 text-slate-950 text-xs font-black">
+          <button type="button" onclick="pushNavState({ view: 'home' })" class="px-3 py-1.5 rounded-xl bg-purple-500 text-slate-950 text-xs font-black">
             Salir
           </button>
         </header>
 
-        <main class="flex-1 p-4 space-y-4 overflow-y-auto">
+        <main class="flex-1 p-4 space-y-3.5 overflow-y-auto no-scrollbar">
           <div class="grid grid-cols-2 gap-2.5">
-            <div class="bg-[#111827] border border-purple-500/30 rounded-2xl p-3.5">
+            <div class="bg-[#111827] border border-purple-500/30 rounded-2xl p-3">
               <div class="text-[10px] font-bold uppercase text-purple-300">Ingreso Plataforma</div>
-              <div class="text-lg font-black text-white mt-1">${formatMXN(totalAppRevenue)}</div>
+              <div class="text-base font-black text-white mt-1">${formatMXN(totalAppRevenue)}</div>
               <div class="text-[10px] text-slate-400 mt-0.5">${state.orders.length} operaciones totales</div>
             </div>
-            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5">
+            <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3">
               <div class="text-[10px] font-bold uppercase text-emerald-300">Dispersado a Terceros</div>
-              <div class="text-sm font-black text-amber-400 mt-1">Locales: ${formatMXN(totalRestaurantPaid)}</div>
-              <div class="text-sm font-black text-yellow-400">Choferes: ${formatMXN(totalDriverPaid)}</div>
+              <div class="text-xs font-black text-amber-400 mt-1">Locales: ${formatMXN(totalRestaurantPaid)}</div>
+              <div class="text-xs font-black text-yellow-400">Choferes: ${formatMXN(totalDriverPaid)}</div>
             </div>
           </div>
 
           ${selectedOrder && auditEcon ? `
-            <section class="rounded-3xl bg-gradient-to-b from-purple-950/40 to-[#111827] border-2 border-purple-500/60 p-4 space-y-3 shadow-xl">
+            <section class="rounded-3xl bg-gradient-to-b from-purple-950/40 to-[#111827] border-2 border-purple-500/60 p-3.5 space-y-2.5 shadow-xl">
               <div class="flex items-center justify-between gap-2">
                 <div>
-                  <span class="px-2.5 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-200 text-[10px] font-black uppercase">
+                  <span class="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-200 text-[9px] font-black uppercase">
                     Auditoría por Regla Aplicada
                   </span>
-                  <h3 class="text-sm font-black text-white mt-1">Desglose de Operación ${selectedOrder.id}</h3>
+                  <h3 class="text-xs font-black text-white mt-1">Desglose de Operación ${selectedOrder.id}</h3>
                 </div>
                 <select onchange="state.selectedAuditOrderId=this.value; render()"
-                  class="rounded-xl bg-[#090d16] border border-purple-500/40 px-2.5 py-1.5 text-xs font-bold text-purple-200 outline-none">
+                  class="rounded-xl bg-[#090d16] border border-purple-500/40 px-2 py-1.5 text-xs font-bold text-purple-200 outline-none">
                   ${state.orders.map(o => `<option value="${o.id}" ${o.id === selectedOrder.id ? 'selected' : ''}>${o.id}</option>`).join('')}
                 </select>
               </div>
 
-              <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-3 space-y-1.5">
+              <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-2.5 space-y-1.5">
                 <div class="text-[10px] font-extrabold uppercase text-slate-400">Regla de tarifa y reparto aplicada</div>
                 <div class="text-xs font-black ${auditEcon.isSmallFirstTierFood ? 'text-emerald-400' : 'text-amber-300'}">
                   ${auditEcon.ruleApplied}
                 </div>
-                <div class="flex flex-wrap gap-1.5 pt-1">
+                <div class="flex flex-wrap gap-1 pt-1">
                   <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-[10px] font-bold text-slate-200">
                     Carga: ${selectedOrder.totalPoints} pts
                   </span>
@@ -1627,9 +2243,9 @@
                 </div>
               </div>
 
-              <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-3 space-y-2 text-xs">
+              <div class="rounded-2xl bg-[#090d16] border border-slate-800 p-2.5 space-y-1.5 text-xs">
                 <div class="flex justify-between text-slate-400 pb-1.5 border-b border-slate-800">
-                  <span>Cobrado al cliente (Tarjeta):</span>
+                  <span>Cobrado al cliente (Mercado Pago):</span>
                   <strong class="text-white">${formatMXN(auditEcon.clientPaid)}</strong>
                 </div>
 
@@ -1663,7 +2279,7 @@
             </section>
           ` : ''}
 
-          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2 text-xs">
+          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-1.5 text-xs">
             <div class="font-extrabold text-white">Resumen de Cortes por Regla</div>
             <div class="flex justify-between text-emerald-300">
               <span>Pedidos chicos 1er escalón (87% / 13%):</span>
@@ -1675,16 +2291,16 @@
             </div>
           </div>
 
-          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3.5 space-y-2 text-xs">
+          <div class="bg-[#111827] border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
             <div class="font-extrabold text-white">Distribución Societaria sobre Ingreso Plataforma</div>
-            <div class="text-[11px] text-slate-400">15% Fondo crecimiento app (10% Alex / 5% Turi) y reparto libre 65% Alex / 35% Turi.</div>
-            <div class="bg-[#090d16] border border-slate-800 rounded-xl p-3 space-y-1.5">
+            <div class="text-[10px] text-slate-400">15% Fondo crecimiento app (10% Pancho / 5% Turi) y reparto libre 65% Pancho / 35% Turi.</div>
+            <div class="bg-[#090d16] border border-slate-800 rounded-xl p-2.5 space-y-1">
               <div class="flex justify-between text-emerald-400">
-                <span>Fondo crecimiento app 15% (Alex ${formatMXN(alexFund10)} + Turi ${formatMXN(turiFund5)}):</span>
+                <span>Fondo crecimiento app 15% (Pancho ${formatMXN(alexFund10)} + Turi ${formatMXN(turiFund5)}):</span>
                 <strong>${formatMXN(fund15)}</strong>
               </div>
               <div class="flex justify-between text-yellow-300">
-                <span>Utilidad libre Alex (55%):</span>
+                <span>Utilidad libre Pancho (55%):</span>
                 <strong>${formatMXN(alexFree55)}</strong>
               </div>
               <div class="flex justify-between text-amber-300">
@@ -1714,6 +2330,11 @@
     }
 
     window.onload = function () {
+      if (window.history && typeof window.history.replaceState === 'function') {
+        try {
+          window.history.replaceState({ ejrzNav: getNavSnapshot() }, '', '');
+        } catch (_) {}
+      }
       render();
     };
   </script>
@@ -1763,13 +2384,27 @@
       colPedidos,
       (snapshot) => {
         if (snapshot.empty) return;
+        const prevMap = new Map(state.orders.map(o => [o.id, o]));
         const remoteOrders = snapshot.docs.map((d) => {
           const data = d.data();
           const { actualizadoEn, ...clean } = data;
           return { id: d.id, ...clean };
         });
 
-        // Combina órdenes remotas con las locales iniciales sin perder ninguna
+        // Dispara notificación en barra cuando entra pedido nuevo o cambian estados clave
+        remoteOrders.forEach((ro) => {
+          const prev = prevMap.get(ro.id);
+          if (!prev && ro.status === 'preparando') {
+            sendSystemBarNotification('EnvíoJRZ · ¡Nuevo pedido disponible!', `${ro.storeName} (${ro.id}) · ${ro.unitAssigned}`);
+          }
+          if (prev && !prev.readyForPickup && ro.readyForPickup) {
+            sendSystemBarNotification('EnvíoJRZ / El Honesto · ¡Pedido aceptado y listo!', `${ro.storeName} (${ro.id}) listo para entrega.`);
+          }
+          if (prev && !prev.driverArriving && ro.driverArriving) {
+            sendSystemBarNotification('EnvíoJRZ · ¡Estoy a punto de llegar!', `Tu repartidor ya va llegando con ${ro.id}.`);
+          }
+        });
+
         const byId = new Map();
         state.orders.forEach((o) => byId.set(o.id, o));
         remoteOrders.forEach((ro) => byId.set(ro.id, { ...byId.get(ro.id), ...ro }));
